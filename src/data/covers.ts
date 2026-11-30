@@ -1,8 +1,8 @@
-import type { CoverDescriptor, CoverJob, CoverLookupClaim, CoverLookupResult, CoverLookupTarget, CoverQueueSnapshot, CoverState, ID } from '../domain/types';
+import type { CoverDescriptor, CoverJob, CoverLookupClaim, CoverLookupResult, CoverLookupTarget, CoverQueueSnapshot, CoverReviewEntry, CoverReviewIdentity, CoverState, ID } from '../domain/types';
 import { db, DEFAULT_SETTINGS, getMeta, mutate, newId, readEntities, stamp } from './db';
 import { COVER_LIMITS, base64ToCoverBytes, bytesToBase64, validateCoverJpeg } from './cover-validation';
 import { serializePortableBackup } from './portable-backup';
-import { assert } from './validation';
+import { assert, textValue } from './validation';
 export { COVER_LIMITS } from './cover-validation';
 
 const jobs = () => db.table<CoverJob, string>('coverJobs');
@@ -15,6 +15,52 @@ async function preferences() {
   return { ...DEFAULT_SETTINGS, ...(await db.entity('settings').get('preferences'))?.value };
 }
 const coverRevision = (state?: CoverState) => state?.revision ?? null;
+const providerCoverId = (current: CoverLookupTarget) => current.cover.kind === 'provider' ? current.cover.coverId : null;
+const sameCover = (job: CoverJob, current: CoverLookupTarget) => job.expectedCoverRevision === current.coverRevision &&
+  (job.expectedProviderCoverId === undefined || job.expectedProviderCoverId === providerCoverId(current));
+const reviewable = (job: CoverJob, current: CoverLookupTarget) => current.cover.kind !== 'uploaded' &&
+  ['no-match', 'failed', 'cancelled'].includes(job.status) && job.reviewDecision !== 'approved' &&
+  (current.cover.kind === 'none' || job.manual);
+function validateReviewMetadata(result: Extract<CoverLookupResult, { status: 'no-match' }>): Pick<CoverJob, 'candidates' | 'reason' | 'responseTruncated'> {
+  const metadata: Pick<CoverJob, 'candidates' | 'reason' | 'responseTruncated'> = {};
+  if (result.reason !== undefined) { textValue(result.reason, 'cover review reason', 500); metadata.reason = result.reason; }
+  if (result.responseTruncated !== undefined) {
+    assert(typeof result.responseTruncated === 'boolean', 'Invalid cover review truncation flag.');
+    metadata.responseTruncated = result.responseTruncated;
+  }
+  if (result.candidates !== undefined) {
+    assert(Array.isArray(result.candidates) && result.candidates.length <= 12, 'A cover review may contain at most 12 candidates.');
+    const ids = new Set<number>();
+    metadata.candidates = [];
+    for (const candidate of result.candidates) {
+      assert(candidate !== null && typeof candidate === 'object' && !Array.isArray(candidate) &&
+        [Object.prototype, null].includes(Object.getPrototypeOf(candidate)), 'Invalid cover review candidate.');
+      const required = ['coverId', 'source', 'providerKey', 'title', 'authors', 'evidence'];
+      const optional = ['firstPublishYear', 'publishedDate'];
+      assert(required.every((key) => Object.hasOwn(candidate, key)) &&
+        Object.keys(candidate).every((key) => required.includes(key) || optional.includes(key)), 'Invalid cover review candidate fields.');
+      assert(Number.isSafeInteger(candidate.coverId) && candidate.coverId > 0 && candidate.coverId <= 1_000_000_000 &&
+        !ids.has(candidate.coverId), 'Invalid or repeated cover review ID.');
+      ids.add(candidate.coverId);
+      assert(candidate.source === 'open-library', 'Invalid cover review source.');
+      textValue(candidate.providerKey, 'cover review provider key', 100);
+      assert(/^\/(?:works\/OL\d+W|books\/OL\d+M)$/.test(candidate.providerKey), 'Invalid cover review provider key.');
+      textValue(candidate.title, 'cover review title', 1000);
+      assert(candidate.title.trim().length > 0, 'Invalid cover review title.');
+      assert(Array.isArray(candidate.authors) && candidate.authors.length <= 20, 'Invalid cover review authors.');
+      for (const author of candidate.authors) textValue(author, 'cover review author', 500);
+      assert(['exact-title-author', 'title-differs', 'author-differs', 'author-unverified', 'identifier-unconfirmed'].includes(candidate.evidence), 'Invalid cover review evidence.');
+      if (candidate.firstPublishYear !== undefined) assert(Number.isSafeInteger(candidate.firstPublishYear) &&
+        candidate.firstPublishYear >= 1 && candidate.firstPublishYear <= 9999, 'Invalid cover review year.');
+      if (candidate.publishedDate !== undefined) {
+        assert(candidate.providerKey.startsWith('/books/'), 'Only an edition can have a cover review publication date.');
+        textValue(candidate.publishedDate, 'cover review publication date', 100);
+      }
+      metadata.candidates.push({ ...candidate, authors: [...candidate.authors] });
+    }
+  }
+  return metadata;
+}
 export function describeCover(state?: CoverState, bibliographicCoverId?: number): CoverDescriptor {
   if (state?.uploaded) {
     const { mime, width, height, byteLength } = state.uploaded;
@@ -57,6 +103,62 @@ export async function getCoverQueueSnapshot(): Promise<CoverQueueSnapshot> {
   return db.transaction('r', db.table('coverJobs'), db.meta, async () => {
     const { paused, generation } = await control();
     return { paused, generation, jobs: await jobs().toArray() };
+  });
+}
+/** Operational review data only. Reading this list never fetches or changes the library. */
+export async function getCoverReviewEntries(options: { includeSkipped?: boolean } = {}): Promise<CoverReviewEntry[]> {
+  return db.transaction('r', db.tables, async () => {
+    const entries: CoverReviewEntry[] = [];
+    for (const job of await jobs().toArray()) {
+      const current = await target(job.workId);
+      if (!current || !reviewable(job, current) || job.reviewDecision === 'skipped' && !options.includeSkipped) continue;
+      const fresh = current.queryFingerprint === job.queryFingerprint && sameCover(job, current);
+      entries.push({ target: current, attemptId: job.attemptId, queryFingerprint: current.queryFingerprint,
+        expectedCoverRevision: current.coverRevision, status: job.status, candidates: fresh ? job.candidates ?? [] : [],
+        decision: job.reviewDecision === 'skipped' ? 'skipped' : 'pending',
+        ...(job.failureCode ? { failureCode: job.failureCode } : {}),
+        ...(fresh && job.reason !== undefined ? { reason: job.reason } : {}),
+        ...(fresh && job.responseTruncated !== undefined ? { responseTruncated: job.responseTruncated } : {}) });
+    }
+    return entries.sort((a, b) => a.target.title.localeCompare(b.target.title) || a.target.workId.localeCompare(b.target.workId));
+  });
+}
+export async function skipCoverReview(workId: ID, input: CoverReviewIdentity): Promise<{ applied: boolean }> {
+  return db.transaction('rw', db.tables, async () => {
+    const job = await jobs().get(workId), current = await target(workId);
+    if (!job || !current || !(reviewable(job, current) || job.status === 'running' && job.manual && current.cover.kind !== 'uploaded') ||
+      job.attemptId !== input.attemptId ||
+      current.queryFingerprint !== input.queryFingerprint || current.coverRevision !== input.expectedCoverRevision ||
+      job.reviewDecision === 'skipped') return { applied: false };
+    const fresh = current.queryFingerprint === job.queryFingerprint && sameCover(job, current);
+    const { candidates, reason, responseTruncated, ...previous } = job;
+    await jobs().put({ ...previous, queryFingerprint: current.queryFingerprint, expectedCoverRevision: current.coverRevision,
+      expectedProviderCoverId: providerCoverId(current), reviewDecision: 'skipped',
+      ...(job.status === 'running' ? { status: 'cancelled' as const, failureCode: 'cancelled' as const, completedAt: new Date().toISOString() } : {}),
+      ...(fresh && candidates !== undefined ? { candidates } : {}),
+      ...(fresh && reason !== undefined ? { reason } : {}),
+      ...(fresh && responseTruncated !== undefined ? { responseTruncated } : {}) });
+    return { applied: true };
+  });
+}
+export async function approveCoverCandidate(workId: ID, input: CoverReviewIdentity & { coverId: number }): Promise<{ applied: boolean }> {
+  return db.transaction('rw', db.tables, async () => {
+    const job = await jobs().get(workId), current = await target(workId), settings = await preferences();
+    if (!job || !current || job.status !== 'no-match' || !reviewable(job, current) ||
+      job.reviewDecision === 'skipped' || job.attemptId !== input.attemptId ||
+      job.queryFingerprint !== input.queryFingerprint || current.queryFingerprint !== input.queryFingerprint ||
+      job.expectedCoverRevision !== input.expectedCoverRevision || !sameCover(job, current) ||
+      !settings.onlineAccess || !settings.loadCovers) return { applied: false };
+    const candidate = validateReviewMetadata({ status: 'no-match', candidates: job.candidates ?? [] }).candidates!
+      .find((row) => row.coverId === input.coverId);
+    if (!candidate) return { applied: false };
+    const previous = await db.entity('coverStates').where('workId').equals(workId).first();
+    await putPortableCover(stamp({ workId, provider: { coverId: candidate.coverId, source: candidate.source,
+      fetchedAt: new Date().toISOString() } }, previous));
+    const meta = await getMeta();
+    await db.meta.put({ ...meta, revision: meta.revision + 1 });
+    await jobs().put({ ...job, status: 'found', reviewDecision: 'approved' });
+    return { applied: true };
   });
 }
 export async function setCoverQueuePaused(paused: boolean): Promise<void> {
@@ -120,11 +222,12 @@ export async function beginCoverLookup(workId: ID, options: { queryFingerprint: 
     if (previous?.status === 'running' && previous.leaseUntil > Date.now()) return;
     // WebLocks are service-side leadership; this atomic fallback also works without them.
     if ((await jobs().where('status').equals('running').toArray()).some((job) => job.leaseUntil > Date.now())) return;
+    if (previous?.reviewDecision === 'skipped' && !options.manual) return;
     if (previous && previous.queryFingerprint === current.queryFingerprint && !options.retry) return;
     if (current.cover.kind === 'provider' && !options.manual) return;
     const attemptId = newId();
     await jobs().put({ workId, queryFingerprint: current.queryFingerprint, attemptId, generation: queue.generation,
-      expectedCoverRevision: current.coverRevision, manual: Boolean(options.manual), status: 'running',
+      expectedCoverRevision: current.coverRevision, expectedProviderCoverId: providerCoverId(current), manual: Boolean(options.manual), status: 'running',
       startedAt: new Date().toISOString(), leaseUntil: Date.now() + COVER_LIMITS.leaseMs });
     return { attemptId, target: current };
   });
@@ -133,7 +236,7 @@ async function activeClaim(workId: ID, input: { attemptId: string; queryFingerpr
   const job = await jobs().get(workId);
   if (!job || job.status !== 'running' || job.attemptId !== input.attemptId || job.queryFingerprint !== input.queryFingerprint) return;
   const settings = await preferences(), queue = await control(), current = await target(workId);
-  if (current && current.queryFingerprint === job.queryFingerprint && current.coverRevision === job.expectedCoverRevision &&
+  if (current && current.queryFingerprint === job.queryFingerprint && sameCover(job, current) &&
     current.cover.kind !== 'uploaded' && settings.onlineAccess && settings.loadCovers && job.leaseUntil > Date.now() &&
     queue.generation === job.generation && (job.manual || (settings.autoFetchCovers && !queue.paused))) return job;
 }
@@ -150,6 +253,9 @@ export async function completeCoverLookup(workId: ID, input: { attemptId: string
     }
     const { result } = input;
     assert(['found', 'no-match', 'failed', 'cancelled'].includes(result.status), 'Invalid cover result.');
+    const hasReview = ['candidates', 'reason', 'responseTruncated'].some((key) => Object.hasOwn(result, key));
+    assert(!hasReview || result.status === 'no-match', 'Only unresolved cover results may contain review options.');
+    const review = result.status === 'no-match' ? validateReviewMetadata(result) : {};
     if (result.status === 'found') {
       assert(Number.isSafeInteger(result.coverId) && result.coverId > 0 && result.coverId <= 1_000_000_000, 'Invalid provider cover ID.');
       const previous = await db.entity('coverStates').where('workId').equals(workId).first();
@@ -160,6 +266,7 @@ export async function completeCoverLookup(workId: ID, input: { attemptId: string
       assert(['network', 'no-match', 'ambiguous', 'cancelled', 'interrupted', 'storage', 'invalid-result'].includes(result.failureCode), 'Invalid cover failure code.');
     }
     await jobs().put({ ...job, status: result.status, completedAt: new Date().toISOString(),
+      ...review, ...(hasReview ? { reviewDecision: 'pending' as const } : {}),
       ...(result.status !== 'found' && result.failureCode ? { failureCode: result.failureCode } : {}) });
     return { applied: true };
   });

@@ -5,7 +5,7 @@ import type { Book, LayerId, LibrarySnapshot, ReadingStatus } from '../domain/ty
 import { LAYERS } from '../domain/layers';
 import { BookCover, Progress, STATUS_NAMES } from './ui';
 
-export default function Library({ snapshot, onAdd, onSelect, onView }: { snapshot: LibrarySnapshot; onAdd: () => void; onSelect: (id: string) => void; onView: (view: 'shelf' | 'list') => void }) {
+export default function Library({ snapshot, onAdd, onSelect, onView, coverReviewCount = 0, onReviewCovers }: { snapshot: LibrarySnapshot; onAdd: () => void; onSelect: (id: string) => void; onView: (view: 'shelf' | 'list') => void; coverReviewCount?: number; onReviewCovers?: () => void }) {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [layer, setLayer] = useState('');
@@ -28,6 +28,7 @@ export default function Library({ snapshot, onAdd, onSelect, onView }: { snapsho
       <div><Leaf size={17} /><strong>{books.filter(b => b.status === 'finished').length}</strong><span>stories lived</span></div>
       <span className="summary-note">One book at a time.</span>
     </div>
+    {coverReviewCount > 0 && <section className="cover-review-banner" aria-label="Covers needing review"><div><strong>{coverReviewCount} {coverReviewCount === 1 ? 'book needs' : 'books need'} cover review</strong><p>Scan cover options, approve one, or leave a book for later. Your uploaded photos stay protected.</p></div><button className="secondary-button" onClick={onReviewCovers}>Review cover options</button></section>}
     {!books.length && <motion.section className="welcome-card" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
       <div className="welcome-copy"><span className="eyebrow">MAKE YOURSELF AT HOME</span><h2>Every good library<br />starts with one book.</h2><p>The dog-eared favorite. The next big idea.<br className="desktop-only" /> The story you keep meaning to begin.</p><button className="text-button" onClick={onAdd}>Make room for your first book <ArrowUpRight size={17} /></button></div>
       <div className="welcome-art" aria-hidden="true"><div className="art-sun" /><div className="art-book art-book-one"><span>stories<br />&amp; other<br />possibilities</span><i /></div><div className="art-book art-book-two"><span>THE<br />QUIET<br />HOURS</span><i /></div><div className="art-book art-book-three"><span>A LITTLE<br />WONDER</span><i /></div><div className="art-ground" /><span className="art-caption">a little curiosity goes a long way</span></div>

@@ -171,7 +171,10 @@ export class CoverQueueController {
         const result = await this.resolve(target, { signal, beforeRequest: guard });
         await guard();
         saving = true;
-        await stored(() => this.data.completeCoverLookup(target.workId, { ...identity, result: result.status === 'found' ? { status: 'found', coverId: result.coverId } : { status: 'no-match', failureCode: result.status === 'ambiguous' ? 'ambiguous' : 'no-match' } }));
+        await stored(() => this.data.completeCoverLookup(target.workId, { ...identity, result: result.status === 'found' ? { status: 'found', coverId: result.coverId } : {
+          status: 'no-match', failureCode: result.status === 'ambiguous' ? 'ambiguous' : 'no-match', reason: result.reason,
+          ...(result.candidates ? { candidates: result.candidates } : {}), ...(result.responseTruncated ? { responseTruncated: true } : {}),
+        } }));
       } catch (error) {
         if (!saving && !storageFailure && !signal.aborted && hasCoverConsent() && typeof window !== 'undefined' && navigator.onLine === false) {
           try {

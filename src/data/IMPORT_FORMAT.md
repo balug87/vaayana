@@ -184,6 +184,34 @@ Pause survives unrelated edits/reloads/imports. Terminal failed/no-match/cancell
 jobs do not automatically repeat for the same query; use explicit retry/resume.
 Expired leases become interrupted/cancelled, never silently reclaimed.
 
+### Visual cover review does not change the backup format
+
+Unresolved cover jobs may retain up to 12 bounded provider options on this device.
+They contain cover IDs, canonical provider record keys, titles, authors and factual
+match warnings, not image bytes, arbitrary URLs or invented confidence scores.
+Options, review explanations and skipped decisions remain in nonportable
+`coverJobs`; schema version 3 and the portable stores are unchanged.
+
+Existing unresolved jobs from earlier app versions remain reviewable without
+reimporting or resetting the library. Those jobs have no retained options, so the
+user must explicitly request **Find options**. Viewing cached text makes no network
+requests. Manual lookup requires online access and cover-loading permission, not
+automatic-fetch consent, and cannot replace an uploaded photo.
+
+Approving a retained option saves only a provider cover reference through the
+existing exact backup-size check. Approval checks the actual saved book query,
+current cover revision, attempt and retained candidate membership atomically.
+It can save a local reference while temporarily offline if online/cover permissions
+remain enabled; switching either permission off blocks it. Approval never changes
+bibliography, reading history, tags or organization. Uploaded photos remain protected.
+Only the approved provider reference travels in a normal backup.
+
+Skipping is device-local and survives reloads. It changes no library content
+revision and cannot trigger automatic retries. A stale query hides its old options
+but leaves the saved book available for a new explicit lookup; a new manual claim
+can reopen a skipped entry. A skipped in-flight manual request cannot save a late
+result. Review retention and skips do not enable any consent or alter import rules.
+
 ## Common errors
 
 - **“Supported formats…”**: the root is neither a Vaayana backup nor an object

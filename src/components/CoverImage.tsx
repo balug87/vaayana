@@ -6,31 +6,40 @@ export function CoverImage({ src }: { src: string }) {
   const ref = useRef<HTMLImageElement>(null);
   useEffect(() => {
     const image = ref.current!;
-    const controller = new AbortController();
+    let controller = new AbortController();
     let objectUrl: string | undefined;
     let started = false;
     let disposed = false;
+    let nearViewport = false;
     const permitted = () => { const settings = getNetworkPreferences(); return settings.onlineLookup && settings.covers; };
+    const isOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false;
     const unsubscribe = subscribeNetworkPreferences(() => { if (!permitted()) { disposed = true; controller.abort(); image.removeAttribute('src'); if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = undefined; } } });
     async function load() {
-      if (started || disposed || !permitted()) return;
+      if (started || disposed || objectUrl || !nearViewport || !permitted() || !isOnline()) return;
       started = true;
+      const requestController = controller;
       try {
-        const response = await fetch(src, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal });
+        const response = await fetch(src, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: requestController.signal });
         if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) return;
         const blob = await response.blob();
-        if (disposed || controller.signal.aborted) return;
+        if (disposed || requestController.signal.aborted || !permitted() || !isOnline()) return;
         objectUrl = URL.createObjectURL(blob);
         image.src = objectUrl;
       } catch { /* Network/CORS/cancellation failures leave the local typographic cover. */ }
     }
+    const offline = () => { controller.abort(); controller = new AbortController(); started = false; };
+    const online = () => { void load(); };
+    window.addEventListener('offline', offline);
+    window.addEventListener('online', online);
     const observer = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) { observer?.disconnect(); void load(); }
+      if (entries.some(entry => entry.isIntersecting)) { nearViewport = true; observer?.disconnect(); void load(); }
     }, { rootMargin: '150px' });
-    if (observer) observer.observe(image); else void load();
+    if (observer) observer.observe(image); else { nearViewport = true; void load(); }
     return () => {
       disposed = true;
       unsubscribe();
+      window.removeEventListener('offline', offline);
+      window.removeEventListener('online', online);
       observer?.disconnect();
       controller.abort();
       image.removeAttribute('src');

@@ -5,8 +5,8 @@ import { coverQueue, useCoverQueue } from '../hooks/useCoverQueue';
 import { setNetworkPreferences } from '../services/network';
 import { ErrorMessage } from './ui';
 
-export function BookCoverSettings({ settings, notify, onSelectBook }: {
-  settings: Settings; notify: (message: string) => void; onSelectBook?: (id: string) => void;
+export function BookCoverSettings({ settings, notify, onSelectBook, onReviewCovers }: {
+  settings: Settings; notify: (message: string) => void; onSelectBook?: (id: string) => void; onReviewCovers?: () => void;
 }) {
   const state = useCoverQueue();
   const [busy, setBusy] = useState(false);
@@ -37,11 +37,12 @@ export function BookCoverSettings({ settings, notify, onSelectBook }: {
       {state.total > 0 && <progress aria-label="Cover lookup progress" max={state.total} value={state.total - state.remaining} />}
     </div>
     <div className="inline-actions cover-actions">
+      {onReviewCovers && <button className="secondary-button" onClick={onReviewCovers}>Review cover options</button>}
       <button className="secondary-button" disabled={busy || !permitted || !online} onClick={() => void run(() => coverQueue.resume('all'))}>Fetch missing covers</button>
       {state.mode === 'paused' ? <button className="secondary-button" disabled={busy || !permitted || !online} onClick={() => void run(() => coverQueue.resume())}>Resume cover fetching</button> : <button className="text-button" disabled={busy || !permitted} onClick={() => void run(() => coverQueue.cancel())}>Cancel cover fetching</button>}
       {(state.issues.length > 0 || state.error) && <button className="text-button" disabled={busy || !permitted || !online} onClick={() => void run(() => coverQueue.resume('all'))}>Retry unmatched and failed</button>}
     </div>
     <p className="small-print">“Found” counts saved cover references, not downloaded images. Images load near the screen; not every cover is available offline. No-match/ambiguous/failed entries are not retried automatically. Fetch missing covers explicitly checks them again. Cancelling stays paused across reloads.</p>
-    {state.issues.length > 0 && <details className="cover-issues"><summary>Covers needing attention ({state.issues.length})</summary><p className="small-print">No confident match? Open the book and choose Details → Upload photo. Your local photo takes priority.</p><ul>{state.issues.slice(0, shown).map(issue => <li key={issue.workId}>{onSelectBook ? <button className="text-button" onClick={() => onSelectBook(issue.workId)}>{issue.title}</button> : <strong>{issue.title}</strong>}<span>{issue.failureCode === 'ambiguous' ? 'Ambiguous match, skipped' : issue.failureCode === 'interrupted' ? 'Interrupted; retry when ready' : issue.status === 'no-match' ? 'No available confident match' : issue.status === 'cancelled' ? 'Cancelled' : 'Could not fetch or save'}</span></li>)}</ul>{shown < state.issues.length && <button className="text-button" onClick={() => setShown(value => value + 20)}>Show more unmatched books</button>}</details>}
+    {state.issues.length > 0 && <details className="cover-issues"><summary>Covers needing attention ({state.issues.length})</summary><p className="small-print">Use Review cover options to compare pictures and approve a cover. Older unmatched lookups can find options from their current book details. You can also open a book and upload your own photo, which always takes priority.</p><ul>{state.issues.slice(0, shown).map(issue => <li key={issue.workId}>{onSelectBook ? <button className="text-button" onClick={() => onSelectBook(issue.workId)}>{issue.title}</button> : <strong>{issue.title}</strong>}<span>{issue.failureCode === 'ambiguous' ? 'Ambiguous match, skipped' : issue.failureCode === 'interrupted' ? 'Interrupted; retry when ready' : issue.status === 'no-match' ? 'No available confident match' : issue.status === 'cancelled' ? 'Cancelled' : 'Could not fetch or save'}</span></li>)}</ul>{shown < state.issues.length && <button className="text-button" onClick={() => setShown(value => value + 20)}>Show more unmatched books</button>}</details>}
   </section>;
 }

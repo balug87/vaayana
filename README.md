@@ -54,6 +54,18 @@ The same section shows found/already-covered/unmatched/failed/cancelled/remainin
 
 Turning automatic fetching off stops its lookups and online cover images. Turning **Online lookup** or **Load book covers** off also stops cover work. You can still display already-known covers using your earlier image consent without enabling automatic lookups. Cover images load as they approach the screen, so “found” means a saved cover reference, not that every image has downloaded or will work offline. Cover availability and the exact pictured edition are not guaranteed.
 
+### Visually review uncertain covers
+
+1. Open **Review covers** in the main navigation, or **Review cover options** on the shelf or in Settings. The count shows books needing a decision. Opening the page or reloading it does **not** search Open Library.
+2. Compare **Your saved book** with the picture, title, author, source link, and available publication information on each option. A work's first-publication year does not identify a particular edition. Work-level covers are labeled **edition not verified**; there is no invented confidence score or preselected choice.
+3. Choose **Approve cover** on the picture you want. Only its cover reference changes, never the book's title, authors, diary, ratings, or reading history. Uploaded photos are protected and do not enter this review list.
+
+The page shows **6 books at a time**, with **6 options initially** and **Show more cover options** up to **12 distinct pictures** per book. **Find options** explicitly refreshes one book; **Find options for these books** checks only the visible page, one book at a time. Older unmatched/ambiguous attempts may have no saved pictures: use **Find options** directly, without resetting your database or re-importing the catalog. Unknown-author searches are allowed only after this explicit action and carry a title-only warning. These alternatives are suggestions, not automatically verified matches.
+
+Manual review needs **Online lookup** and **Load book covers**, but does not require automatic fetching. **Enable online lookup and cover previews** enables only those two permissions, not automatic fetching or the optional AI model, and does not start a search. New searches and uncached pictures need internet. With both permissions still enabled, you can approve a previously saved option while offline. Turning either permission off removes online previews and blocks finding/approving; saved option text and **Skip this book** remain available.
+
+**Skip this book** moves it to **Skipped** and prevents automatic retries. It stays skipped across reloads until you explicitly choose **Find options again**. Options and skips are device-local and are not backed up; approved covers are included in normal backups. Editing a book, changing its cover, or adding a photo invalidates old choices rather than letting a stale card overwrite newer work.
+
 ### Use your own cover photo
 
 Open an existing book → **Details → Your cover → Upload photo**. A custom photo always takes priority, including offline and when online cover loading is off. Use **Replace photo** to change it, or **Remove custom cover** to reveal the retained provider cover or placeholder. You do not need to add the book again.
@@ -141,7 +153,7 @@ Source ownership/layout:
 
 ## Verification limits
 
-TypeScript checks, 229 unit tests across 23 files, and both production builds pass. Final local Chrome checks passed 50 root checks (2 intentional live provider/model skips) and all 28 scoped Pages checks. Both builds passed all 17 new cover checks, including real Canvas JPEG/PNG/WebP photo preparation, replacement, offline display, and backup transfer. Earlier baseline checks exercised live metadata and actual local-model inference; those opt-in live checks were not repeated for this release. See `docs/VALIDATION.md` for coverage and limits rather than treating this README as a universal compatibility claim.
+TypeScript checks, 281 unit tests across 26 files, and both production builds pass. Final local Chrome checks passed 69 root checks (2 intentional live provider/model skips) and all 47 scoped Pages checks. Both builds passed all 19 new cover-review checks and 17 existing cover/photo checks, including fresh choices for older unmatched jobs, explicit approval, durable skips, stale-choice protection, offline thumbnail cancellation, and real Canvas JPEG/PNG/WebP photo preparation and backup transfer. Desktop and mobile-viewport visual inspection also passed. Earlier baseline checks exercised live metadata and actual local-model inference; those opt-in live checks were not repeated for this release. See `docs/VALIDATION.md` for coverage and limits rather than treating this README as a universal compatibility claim.
 
 The intended broader matrix is Mac Safari/Chrome, Windows Edge/Chrome/Firefox, iPhone Safari, and midrange Android Chrome. Desktop Chromium and emulated mobile checks do not establish results on actual iPhones, low-memory Android devices, Safari, or Windows hardware. GitHub Pages hosts only static files; no paid backend, app-store packaging, or automatic sync is included.
 

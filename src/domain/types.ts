@@ -244,21 +244,51 @@ export interface CoverLookupTarget {
   queryFingerprint: string; coverRevision: string | null; cover: CoverDescriptor;
 }
 export type CoverFailureCode = 'network' | 'no-match' | 'ambiguous' | 'cancelled' | 'interrupted' | 'storage' | 'invalid-result';
+export interface CoverReviewCandidate {
+  coverId: number;
+  source: 'open-library';
+  providerKey: string;
+  title: string;
+  authors: string[];
+  evidence: 'exact-title-author' | 'title-differs' | 'author-differs' | 'author-unverified' | 'identifier-unconfirmed';
+  firstPublishYear?: number;
+  publishedDate?: string;
+}
 export interface CoverJob {
   workId: ID;
   queryFingerprint: string;
   attemptId: ID;
   generation: number;
   expectedCoverRevision: string | null;
+  expectedProviderCoverId?: number | null;
   manual: boolean;
   status: 'running' | 'found' | 'no-match' | 'failed' | 'cancelled';
   startedAt: string;
   leaseUntil: number;
   completedAt?: string;
   failureCode?: CoverFailureCode;
+  candidates?: CoverReviewCandidate[];
+  reviewDecision?: 'pending' | 'skipped' | 'approved';
+  reason?: string;
+  responseTruncated?: boolean;
+}
+export interface CoverReviewIdentity {
+  attemptId: ID;
+  queryFingerprint: string;
+  expectedCoverRevision: string | null;
+}
+export interface CoverReviewEntry extends CoverReviewIdentity {
+  target: CoverLookupTarget;
+  candidates: CoverReviewCandidate[];
+  decision: 'pending' | 'skipped';
+  status: CoverJob['status'];
+  failureCode?: CoverFailureCode;
+  reason?: string;
+  responseTruncated?: boolean;
 }
 export interface CoverQueueSnapshot { paused: boolean; generation: number; jobs: CoverJob[]; }
 export interface CoverLookupClaim { attemptId: ID; target: CoverLookupTarget; }
 export type CoverLookupResult =
   | { status: 'found'; coverId: number }
-  | { status: 'no-match' | 'failed' | 'cancelled'; failureCode?: CoverFailureCode };
+  | { status: 'no-match'; failureCode?: CoverFailureCode; candidates?: CoverReviewCandidate[]; reason?: string; responseTruncated?: boolean }
+  | { status: 'failed' | 'cancelled'; failureCode?: CoverFailureCode };

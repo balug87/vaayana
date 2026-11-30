@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, Component, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { MotionConfig, motion } from 'motion/react';
-import { BookOpen, LibraryBig, Compass, Layers3, Settings2, Leaf, Menu, X, ShieldCheck, ArrowUpRight, ChevronRight } from 'lucide-react';
+import { BookOpen, LibraryBig, Compass, Layers3, Settings2, Images, Leaf, Menu, X, ShieldCheck, ArrowUpRight, ChevronRight } from 'lucide-react';
 import { getSnapshot, saveSettings, initializeLibrary } from './data/repository';
 import { setNetworkPreferences } from './services';
 import Library from './components/Library';
@@ -14,9 +14,12 @@ import BookDetail from './components/BookDetail';
 import { Toast } from './components/ui';
 import { useOffline } from './hooks/useOffline';
 import { useCoverAutomation } from './hooks/useCoverQueue';
+import { useCoverReviews } from './hooks/useCoverReviews';
+import CoverReview from './components/CoverReview';
 
 const NAV = [
   { id: 'library', name: 'My library', icon: LibraryBig },
+  { id: 'covers', name: 'Review covers', icon: Images },
   { id: 'reading', name: 'Reading', icon: BookOpen },
   { id: 'discover', name: 'Discover', icon: Compass },
   { id: 'layers', name: 'The six Layers', icon: Layers3 },
@@ -45,6 +48,8 @@ function ReadingRoom() {
   const [toast, setToast] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const offline = useOffline();
+  const coverReviews = useCoverReviews();
+  const coverReviewCount = coverReviews.entries.filter(entry => entry.decision === 'pending').length;
   const notify = useCallback((text: string) => { clearTimeout(timer.current); setToast(text); timer.current = setTimeout(() => setToast(''), 6500); }, []);
   useEffect(() => { const listener = () => setPage(currentPage()); window.addEventListener('hashchange', listener); return () => window.removeEventListener('hashchange', listener); }, []);
   useCoverAutomation(snapshot?.settings);
@@ -62,7 +67,7 @@ function ReadingRoom() {
         <a className="brand" href="#library" aria-label="Vaayana home" onClick={() => navigate('library')}><span className="brand-symbol"><BookOpen size={26} strokeWidth={1.5} /></span><span className="brand-word">vaayana<span>·</span></span></a>
         <button className="icon-button mobile-nav-close" aria-label="Close navigation" onClick={() => setMobileNav(false)}><X size={20} /></button>
         <div className="sidebar-caption">A LIFE IN BOOKS</div>
-        <nav aria-label="Main navigation">{NAV.map(({ id, name, icon: Icon }) => <button key={id} aria-current={page === id ? 'page' : undefined} className={`nav-item ${page === id ? 'active' : ''}`} onClick={() => navigate(id)}><Icon size={19} strokeWidth={1.6} /><span>{name}</span>{id === 'library' && <small>{snapshot.books.length}</small>}{page === id && <span className="nav-active-dot" />}</button>)}</nav>
+        <nav aria-label="Main navigation">{NAV.map(({ id, name, icon: Icon }) => <button key={id} aria-current={page === id ? 'page' : undefined} className={`nav-item ${page === id ? 'active' : ''}`} onClick={() => navigate(id)}><Icon size={19} strokeWidth={1.6} /><span>{name}</span>{id === 'library' && <small>{snapshot.books.length}</small>}{id === 'covers' && <small>{coverReviewCount}</small>}{page === id && <span className="nav-active-dot" />}</button>)}</nav>
         <div className="sidebar-pause"><span className="pause-leaf"><Leaf size={24} strokeWidth={1.2} /></span><p>A little less scrolling.<br />A little more turning pages.</p><span>A QUIETER KIND OF FEED</span></div>
         <div className="sidebar-bottom"><div className="local-avatar"><BookOpen size={17} /></div><div><strong>Your reading room</strong><span><span className="status-dot" /> On this device</span></div><button className="icon-button" aria-label="Open settings" onClick={() => navigate('settings')}><Settings2 size={16} /></button></div>
       </aside>
@@ -70,11 +75,12 @@ function ReadingRoom() {
         <main id="main-content" tabIndex={-1} className="main-content">
           {!settings.onboardingComplete && page === 'library' && <div className="onboarding-notice"><ShieldCheck size={18} /><p><strong>A private little corner of the internet.</strong> Your diary stays on this device. Online searches are optional; exports keep your library safe.</p><button className="text-button" onClick={() => void saveSettings({ onboardingComplete: true }).catch(e => notify(e.message))}>Got it <CheckIcon /></button></div>}
           <motion.div className="page-content" key={page} initial={{ opacity: 0, y: reduce ? 0 : 5 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
-            {page === 'library' && <Library snapshot={snapshot} onAdd={() => setAdding(true)} onSelect={setSelected} onView={view => void saveSettings({ view }).catch(e => notify(e.message))} />}
+            {page === 'library' && <Library snapshot={snapshot} onAdd={() => setAdding(true)} onSelect={setSelected} onView={view => void saveSettings({ view }).catch(e => notify(e.message))} coverReviewCount={coverReviewCount} onReviewCovers={() => navigate('covers')} />}
+            {page === 'covers' && <CoverReview reviews={coverReviews} settings={settings} notify={notify} onSelectBook={setSelected} />}
             {page === 'reading' && <Reading snapshot={snapshot} onSelect={setSelected} onAdd={() => setAdding(true)} notify={notify} />}
             {page === 'discover' && <Discover snapshot={snapshot} notify={notify} onSettings={() => navigate('settings')} />}
             {page === 'layers' && <Layers snapshot={snapshot} onSelect={setSelected} />}
-            {page === 'settings' && <Settings snapshot={snapshot} offline={offline} notify={notify} onSelectBook={setSelected} />}
+            {page === 'settings' && <Settings snapshot={snapshot} offline={offline} notify={notify} onSelectBook={setSelected} onReviewCovers={() => navigate('covers')} />}
           </motion.div>
           <footer className="app-footer"><span><BookOpen size={13} /> vaayana · a life in books</span><span>Made for curiosity, not comparison.</span></footer>
         </main>
