@@ -21,8 +21,8 @@ const optionWithId = (page: Page, title: string, coverId: number) =>
   });
 
 async function openReview(page: Page) {
-  await navigate(page, 'Review covers');
-  await expect(page.getByRole('heading', { name: 'Review covers.', exact: true })).toBeVisible();
+  await navigate(page, 'Covers');
+  await expect(page.getByRole('heading', { name: 'Covers', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#covers$/);
 }
 
@@ -67,7 +67,7 @@ async function seedUnmatched(page: Page, titles: string[], withDiary = false) {
       await detail.getByRole('tab', { name: 'Notes', exact: true }).click();
       await detail.getByRole('textbox', { name: 'Notes', exact: true }).fill(diaryMarker);
       await detail.getByRole('button', { name: 'Save notes', exact: true }).click();
-      await expect(page.getByRole('status')).toContainText('notes are saved');
+      await expect(page.getByRole('status')).toContainText('Notes saved');
       await detail.getByRole('tab', { name: 'Reading', exact: true }).click();
       await detail.getByLabel('Pages read this session', { exact: true }).fill('7');
       await detail.getByRole('button', { name: 'Log reading', exact: true }).click();
@@ -75,7 +75,7 @@ async function seedUnmatched(page: Page, titles: string[], withDiary = false) {
     }
     await closeDetail(page);
   }
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   if (withDiary) {
     await page.getByLabel('Tag name', { exact: true }).fill('Synthetic Review Tag');
     await page.getByRole('button', { name: 'Create tag', exact: true }).click();
@@ -121,13 +121,12 @@ test('an existing no-candidate job gains visual choices without reimport, and ap
     const reloaded = (await exportBackup(page)).document;
     expect(reloaded.entities.works).toEqual(before.entities.works);
     await page.getByRole('button', { name: 'Review cover options', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Review covers.', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Covers', exact: true })).toBeVisible();
     await expect(bookRegion(page, title)).toBeVisible();
     await expect(bookRegion(page, title).getByRole('article')).toHaveCount(0);
     expect(network.searches).toHaveLength(1);
-    await navigate(page, 'My library');
-    await page.getByRole('region', { name: 'Covers needing review', exact: true })
-      .getByRole('button', { name: 'Review cover options', exact: true }).click();
+    await navigate(page, 'Library');
+    await page.getByRole('button', { name: /^\d+ covers? to review$/ }).click();
     expect(network.searches).toHaveLength(1);
     await enableReviewOnly(page);
     expect(network.searches).toHaveLength(1);
@@ -148,7 +147,7 @@ test('an existing no-candidate job gains visual choices without reimport, and ap
     await openReview(page);
     // Even an exact manual result needs explicit approval, which can use cached text offline.
     await context.setOffline(true);
-    await navigate(page, 'My library');
+    await navigate(page, 'Library');
     await openReview(page);
     await optionWithId(page, title, 8102).getByRole('button', { name: 'Approve cover', exact: true }).click();
     const approved = (await exportBackup(page)).document;
@@ -164,7 +163,7 @@ test('an existing no-candidate job gains visual choices without reimport, and ap
       const nextNetwork = await mockReviewNetwork(destination, baseURL!, []);
       const next = await destination.newPage();
       await next.goto('./');
-      await navigate(next, 'Settings & backup');
+      await navigate(next, 'Settings');
       await next.getByLabel('Import backup or catalog', { exact: true })
         .setInputFiles(fileUpload('synthetic-approved-cover.json', JSON.stringify(approved)));
       await expect(next.getByRole('heading', { name: 'Review import before writing', exact: true })).toBeVisible();
@@ -265,7 +264,7 @@ test('review thumbnails are lazy, abort offline or on revocation, and reconnect 
     await expect.poll(() => network.failed.filter(url => url === pending).length).toBeGreaterThan(failuresBeforeOffline);
     const offlineImageCount = network.images.length;
     // Remount the cached review while already offline, not just an offline event.
-    await navigate(page, 'My library');
+    await navigate(page, 'Library');
     await openReview(page);
     await expect(bookRegion(page, title).getByRole('heading', { name: `${title} option 1`, exact: true })).toBeVisible();
     expect(network.images).toHaveLength(offlineImageCount);
@@ -275,7 +274,7 @@ test('review thumbnails are lazy, abort offline or on revocation, and reconnect 
     const failuresBeforeRevocation = network.failed.filter(url => url === reconnectedPending).length;
     const other = await context.newPage();
     await other.goto('./');
-    await navigate(other, 'Settings & backup');
+    await navigate(other, 'Settings');
     await setPreference(other, /^Load book covers/, false);
     await expect(bookRegion(page, title).locator('img')).toHaveCount(0);
     await expect(bookRegion(page, title).getByRole('heading', { name: `${title} option 1`, exact: true })).toBeVisible();
@@ -284,7 +283,7 @@ test('review thumbnails are lazy, abort offline or on revocation, and reconnect 
     const revokedImageCount = network.images.length;
     await context.setOffline(true);
     await context.setOffline(false);
-    await navigate(page, 'My library');
+    await navigate(page, 'Library');
     await openReview(page);
     await expect(bookRegion(page, title).getByRole('button', { name: 'Find options', exact: true })).toBeDisabled();
     expect(network.images).toHaveLength(revokedImageCount);
@@ -424,7 +423,7 @@ for (const stage of ['finding', 'displayed'] as const) {
         const other = await context.newPage();
         await other.goto('./');
         if (mutation === 'online-off' || mutation === 'previews-off') {
-          await navigate(other, 'Settings & backup');
+          await navigate(other, 'Settings');
           await setPreference(other, mutation === 'online-off' ? /^Online lookup/ : /^Load book covers/, false);
         } else {
           await other.getByRole('button', { name: `Open ${title}`, exact: true }).click();
@@ -465,7 +464,7 @@ test('deleting an imported book while options are pending cannot recreate the bo
   const network = await mockReviewNetwork(context, baseURL!, [{ docs: [] }, { docs: [reviewProviderDoc(8501, title)], hold: 'deleted-options' }]);
   try {
     await page.goto('./');
-    await navigate(page, 'Settings & backup');
+    await navigate(page, 'Settings');
     for (const snapshot of ['before', 'after']) {
       await page.getByLabel('Import backup or catalog', { exact: true }).setInputFiles(
         fileURLToPath(new URL(`./fixtures/catalog-deletion-${snapshot}.backup.json`, import.meta.url)),
@@ -484,7 +483,7 @@ test('deleting an imported book while options are pending cannot recreate the bo
         await openReview(page); await enableReviewOnly(page);
         await bookRegion(page, title).getByRole('button', { name: 'Find options', exact: true }).click();
         await expect.poll(() => network.searches.length).toBe(2);
-        await navigate(page, 'Settings & backup');
+        await navigate(page, 'Settings');
       }
     }
     network.release('deleted-options');

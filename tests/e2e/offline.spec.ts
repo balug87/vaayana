@@ -7,11 +7,11 @@ test('complete baseline shell excludes model assets and permits offline relaunch
     if (/semantic\.worker|onnx|transformers|huggingface|\.wasm(?:\?|$)/i.test(request.url())) optional.push(request.url());
   });
   await page.goto('/');
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   await expect(page.getByText('Offline ready', { exact: true }).first()).toBeVisible({ timeout: 30000 });
   expect(await page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
   expect(optional, 'First baseline load must not fetch optional worker/model/runtime assets').toEqual([]);
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   await addManual(page, 'Available Without Internet');
   await closeDetail(page);
   await context.setOffline(true);
@@ -22,7 +22,7 @@ test('complete baseline shell excludes model assets and permits offline relaunch
   await page.getByRole('tab', { name: 'Notes', exact: true }).click();
   await page.getByRole('textbox', { name: 'Notes', exact: true }).fill('Written while offline.');
   await page.getByRole('button', { name: 'Save notes', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('notes are saved');
+  await expect(page.getByRole('status')).toContainText('Notes saved');
   await closeDetail(page);
   await addManual(page, 'Added Offline Too', ['Digital']);
   await closeDetail(page);
@@ -34,7 +34,7 @@ test('complete baseline shell excludes model assets and permits offline relaunch
 
 test('missing required cached asset never remains reported offline-ready', async ({ page }) => {
   await page.goto('/');
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   await expect(page.getByText('Offline ready', { exact: true }).first()).toBeVisible({ timeout: 30000 });
   const removed = await page.evaluate(async () => {
     const name = (await caches.keys()).find(key => key.includes('precache'));

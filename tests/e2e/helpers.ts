@@ -3,7 +3,7 @@ import type { BackupDocument } from '../../src/domain/types';
 
 export async function navigate(page: Page, name: string) {
   await page.getByRole('navigation', { name: 'Main navigation', includeHidden: true }).waitFor({ state: 'attached' });
-  const counted = name === 'My library' || name === 'Review covers';
+  const counted = name === 'Library' || name === 'Covers';
   const button = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', {
     name: counted ? new RegExp(`^${name}(?:\\s|$)`) : name, exact: !counted,
   });
@@ -39,7 +39,7 @@ export async function addManual(page: Page, title: string, formats: ('Physical' 
 }
 
 export async function enableOnline(page: Page) {
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   await setPreference(page, /^Online lookup/, true);
 }
 
@@ -51,7 +51,7 @@ export async function setPreference(page: Page, name: RegExp, enabled: boolean) 
 }
 
 export async function exportBackup(page: Page): Promise<{ text: string; document: BackupDocument }> {
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export backup', exact: true }).click();
   const download = await downloadPromise;

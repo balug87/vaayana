@@ -9,7 +9,7 @@ test('new library is genuinely empty and explains local storage', async ({ page 
     if (!request.url().startsWith('http://127.0.0.1:4173')) external.push(request.url());
   });
   await page.goto('/');
-  await expect(page.getByText(/your (library|shelf).*empty|first book|make.*room.*first/i).first()).toBeVisible();
+  await expect(page.getByText(/no books yet|your (library|shelf).*empty|first book/i).first()).toBeVisible();
   await expect(page.getByText(/stored.*(device|browser)|stay.*(device|browser)|local.*(device|browser)/i).first()).toBeVisible();
   await expect(page.getByText(/backup|export/i).first()).toBeVisible();
   expect(external, 'An empty library should not automatically contact external providers').toEqual([]);

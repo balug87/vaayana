@@ -5,7 +5,7 @@ import { mockLookup } from './fixtures';
 test.use({ serviceWorkers: 'block' });
 
 async function addProviderBook(page: import('@playwright/test').Page) {
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   await page.getByRole('button', { name: 'Add a book', exact: true }).first().click();
   const add = page.getByRole('dialog', { name: 'Add a book', exact: true });
   await add.getByLabel('Search title, author or ISBN', { exact: true }).fill('A Field Guide to Thinking');
@@ -31,7 +31,7 @@ test('mocked metadata correction and personal organization survive field-diff re
   await detail.getByLabel('Reading purpose', { exact: true }).fill('Practice better thinking, by my choice.');
   await detail.getByRole('checkbox', { name: /^Mind-Expanding/ }).check();
   await detail.getByRole('button', { name: 'Save details', exact: true }).click();
-  await expect(detail.getByText(/Origin: user/)).toBeVisible();
+  await expect(detail.getByText(/user · user-selected/)).toBeVisible();
   const accept = detail.locator('.suggestion-row').filter({ hasText: 'Decision making' });
   await accept.getByRole('button', { name: 'Accept', exact: true }).click();
   const reject = detail.locator('.suggestion-row').filter({ hasText: 'Learning' });
@@ -64,7 +64,7 @@ test('tag rename, merge and archive retain accepted book association without dup
   const detail = await addProviderBook(page);
   await detail.locator('.suggestion-row').filter({ hasText: 'Decision making' }).getByRole('button', { name: 'Accept', exact: true }).click();
   await closeDetail(page);
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   const row = page.locator('.tag-manager .suggestion-row').filter({ hasText: 'Decision making' });
   await row.getByRole('button', { name: 'Rename', exact: true }).click();
   await page.getByLabel('Rename tag', { exact: true }).fill('Decisions');
@@ -76,11 +76,11 @@ test('tag rename, merge and archive retain accepted book association without dup
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Merge with review', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Merge from', exact: true })).toHaveValue('');
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   await page.getByRole('button', { name: 'Open My Corrected Thinking Title', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Remove tag Thinking', exact: true })).toBeVisible();
   await closeDetail(page);
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   await page.locator('.tag-manager .suggestion-row').filter({ has: page.getByText('Thinking', { exact: true }) }).getByRole('button', { name: 'Archive', exact: true }).click();
   await expect(page.getByText('Thinking (archived)', { exact: true })).toBeVisible();
   const backup = await exportBackup(page);
@@ -112,7 +112,7 @@ test('an offline manual ISBN record enriches later without replacing a personal 
   await closeDetail(page);
   await context.setOffline(false);
   await enableOnline(page);
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   await page.getByRole('button', { name: 'Open My Personal Corrected Title', exact: true }).click();
   await detail.getByRole('tab', { name: 'Sources', exact: true }).click();
   await detail.getByRole('button', { name: 'Refresh metadata', exact: true }).click();

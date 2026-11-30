@@ -5,7 +5,7 @@ test.use({ serviceWorkers: 'block' });
 
 test('public-title manual example library is legible at desktop and mobile widths', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'A life in books.', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Library', exact: true })).toBeVisible();
   await expect(page.locator('.page-content')).toHaveCSS('opacity', '1');
   await page.screenshot({ path: 'docs/qa/desktop-empty.png', fullPage: true });
   for (const [title, author] of [['Pride and Prejudice', 'Jane Austen'], ['The Art of War', 'Sun Tzu'], ['A Room of One’s Own', 'Virginia Woolf'], ['The Time Machine', 'H. G. Wells'], ['Walden', 'Henry David Thoreau']]) {

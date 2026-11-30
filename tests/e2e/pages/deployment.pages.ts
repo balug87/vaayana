@@ -30,7 +30,7 @@ test('Pages shell, manifest, notices and offline diary are scoped without touchi
   const sentinels = await prepareRootSentinels(page);
   const observed = watch(page);
   await page.goto(scopedUrl());
-  await expect(page.getByText('Make room for your first book', { exact: true })).toBeVisible();
+  await expect(page.getByText('No books yet.', { exact: true })).toBeVisible();
   const base = new URL(target!);
   const assets = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLScriptElement | HTMLLinkElement>('script[src],link[rel="stylesheet"],link[rel="icon"],link[rel="manifest"]')).map(element => 'src' in element ? element.src : element.href));
   for (const asset of assets) expect(new URL(asset).pathname).toMatch(new RegExp(`^${base.pathname}`));
@@ -53,7 +53,7 @@ test('Pages shell, manifest, notices and offline diary are scoped without touchi
   const notices = await page.request.get(scopedUrl('notices/'));
   expect(notices.status()).toBe(200);
   expect(await notices.text()).toMatch(/license|notice|copyright/i);
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   await expect(page.getByText('Offline ready', { exact: true }).first()).toBeVisible({ timeout: 30000 });
   const scope = await readScope(page);
   expect(scope.scope).toBe(target);
@@ -61,12 +61,12 @@ test('Pages shell, manifest, notices and offline diary are scoped without touchi
   expect(scope.script).toBe(scopedUrl('sw.js'));
   await expectRootSentinels(page, sentinels);
   expect(observed.requests.some(path => /semantic\.worker|ort-wasm|\.wasm$/.test(path))).toBe(false);
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   const detail = await addManual(page, 'Pages Scope Diary', ['Physical'], undefined, 'Public QA');
   await detail.getByRole('tab', { name: 'Notes', exact: true }).click();
   await detail.getByRole('textbox', { name: 'Notes', exact: true }).fill('Synthetic note retained across scoped offline reload.');
   await detail.getByRole('button', { name: 'Save notes', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('notes are saved');
+  await expect(page.getByRole('status')).toContainText('Notes saved');
   await closeDetail(page);
   await page.reload();
   await expect(page.getByRole('button', { name: 'Open Pages Scope Diary', exact: true })).toBeVisible();
@@ -125,7 +125,7 @@ test('Pages real model/runtime stay scoped and work offline; removal preserves r
   await detail.getByRole('tab', { name: 'Notes', exact: true }).click();
   await detail.getByRole('textbox', { name: 'Notes', exact: true }).fill('Synthetic note survives scoped model removal.');
   await detail.getByRole('button', { name: 'Save notes', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('notes are saved');
+  await expect(page.getByRole('status')).toContainText('Notes saved');
   await closeDetail(page);
   await enableOnline(page);
   await expect(page.getByText('Offline ready', { exact: true }).first()).toBeVisible({ timeout: 30000 });
@@ -148,7 +148,7 @@ test('Pages real model/runtime stay scoped and work offline; removal preserves r
   await expectRootSentinels(page, sentinels);
   await context.setOffline(true);
   await page.reload();
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   await expect(page.getByText('Rule-based', { exact: true })).toBeVisible();
   await page.getByRole('checkbox', { name: /^I agree to download the optional model/ }).check();
   const offlineStart = Date.now();
@@ -162,7 +162,7 @@ test('Pages real model/runtime stay scoped and work offline; removal preserves r
   await expectRootSentinels(page, sentinels);
   const removedStorage = await storageFootprint(page);
   expect(Object.keys(removedStorage.cacheEntries).some(name => name.startsWith(scopedSemanticPrefix))).toBe(false);
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   await page.getByRole('button', { name: 'Open Scoped Model Diary', exact: true }).click();
   await page.getByRole('tab', { name: 'Notes', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Notes', exact: true })).toHaveValue('Synthetic note survives scoped model removal.');
@@ -178,7 +178,7 @@ test('Published Pages HTTPS can perform real metadata lookup under its CSP', asy
   test.setTimeout(60000);
   await page.goto(scopedUrl());
   await enableOnline(page);
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   await page.getByRole('button', { name: 'Add a book', exact: true }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Add a book', exact: true });
   await dialog.getByLabel('Search title, author or ISBN', { exact: true }).fill('Pride and Prejudice Jane Austen');
@@ -197,13 +197,13 @@ test('Default root app remains usable without a Pages prefix', async ({ page, co
   await closeDetail(page);
   await page.reload();
   await expect(page.getByRole('button', { name: 'Open Default Root Regression', exact: true })).toBeVisible();
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   await expect(page.getByText('Offline ready', { exact: true }).first()).toBeVisible({ timeout: 30000 });
   const scope = await readScope(page);
   expect(scope.scope).toBe(rootTarget);
   await context.setOffline(true);
   await page.reload();
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   await expect(page.getByRole('button', { name: 'Open Default Root Regression', exact: true })).toBeVisible();
   await context.setOffline(false);
   await artifact('root-regression', { target: rootTarget, scope, manualReloadAndOfflinePassed: true });

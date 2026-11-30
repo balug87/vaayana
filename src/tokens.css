@@ -1,1 +1,44 @@
-:root{--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;--serif:"Iowan Old Style","Palatino Linotype","Book Antiqua",Palatino,Georgia,serif;--text:#43543d;--muted:#8d977e;--green:#31543d;--clay:#bb8260;--line:#e5e5d7;--sidebar:#f0f0e5;font-family:var(--sans);color:var(--text);background:#f7f6ee;font-synthesis:none;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased}
+/* Design tokens: one neutral palette, light and dark. */
+:root {
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Arial, sans-serif;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+
+  --bg: #fafaf9;          /* page background */
+  --surface: #ffffff;     /* inputs, cards */
+  --placeholder: #efeeeb; /* cover without an image */
+  --hover: #f0efec;       /* hover and selected rows */
+  --text: #1c1c1a;
+  --muted: #6e6d69;
+  --line: #e4e3df;
+  --line-strong: #c9c8c3;
+  --accent: #1c1c1a;      /* primary buttons, progress */
+  --accent-text: #fafaf9;
+  --danger: #a1402b;
+  --ok: #3f7a4f;
+
+  --radius: 6px;
+  --sidebar-width: 200px;
+
+  color-scheme: light;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161615;
+    --surface: #1e1e1c;
+    --placeholder: #252523;
+    --hover: #232321;
+    --text: #ececea;
+    --muted: #9a9994;
+    --line: #2e2e2b;
+    --line-strong: #44443f;
+    --accent: #ececea;
+    --accent-text: #161615;
+    --danger: #e0846e;
+    --ok: #7fbf8f;
+    color-scheme: dark;
+  }
+}

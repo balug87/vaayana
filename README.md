@@ -40,11 +40,11 @@ For later launches, open Terminal in the existing project folder and run `npm st
 - Open a book journal to change its status, organize it with a primary/secondary Layer, edit tags, log pages/minutes or a bookmark, and keep private notes.
 - In **Reading**, set an optional goal. Sessions supply pages/minutes; finishing does not count pages twice. Digital percentage is never invented into a page count.
 - **Discover** retrieves actual Open Library candidates for two lanes: interest-aligned and interest-expanding. Your explicit interests lead. Consented history signals are broad, visible, removable topics, not raw private purpose text or sensitive labels.
-- **Settings & backup → Export backup** downloads a portable JSON file. Keep it somewhere safe and verify it saved.
+- **Settings → Export backup** downloads a portable JSON file. Keep it somewhere safe and verify it saved.
 
 ## Covers for your whole shelf
 
-1. Open **Settings & backup → Book covers**.
+1. Open **Settings → Book covers**.
 2. Turn on **Automatically fetch book covers**. This single, explicit choice also enables **Online lookup** and **Load book covers**. It starts off for new and existing users, even if you previously allowed known cover images.
 3. Leave Vaayana open. It checks missing covers on your existing shelf, then newly added or imported books, one provider request at a time. A large shelf can take several minutes. No per-book approval is needed for confident matches.
 
@@ -56,7 +56,7 @@ Turning automatic fetching off stops its lookups and online cover images. Turnin
 
 ### Visually review uncertain covers
 
-1. Open **Review covers** in the main navigation, or **Review cover options** on the shelf or in Settings. The count shows books needing a decision. Opening the page or reloading it does **not** search Open Library.
+1. Open **Covers** in the main navigation, or **Review cover options** on the shelf or in Settings. The count shows books needing a decision. Opening the page or reloading it does **not** search Open Library.
 2. Compare **Your saved book** with the picture, title, author, source link, and available publication information on each option. A work's first-publication year does not identify a particular edition. Work-level covers are labeled **edition not verified**; there is no invented confidence score or preselected choice.
 3. Choose **Approve cover** on the picture you want. Only its cover reference changes, never the book's title, authors, diary, ratings, or reading history. Uploaded photos are protected and do not enter this review list.
 
@@ -76,7 +76,7 @@ Your photos stay in local browser storage and are included in exported backups. 
 
 ## Import a book catalog or backup
 
-In **Settings & backup → Import backup or catalog**, choose one of these two JSON formats:
+In **Settings → Import backup or catalog**, choose one of these two JSON formats:
 
 - **Vaayana backup:** an unedited file made by **Export backup**, identified by `"format": "vaayana"` and `"formatVersion": 1`. It carries library records, notes, history, settings, and deletion information.
 - **Book catalog:** a JSON object with a `books` array. Every entry needs a non-blank `title` string and an `author` string or `null` when unknown. Optional root fields are `total_unique_titles` and `notes`; optional entry fields are `source_images` (whole-number references, not uploads) and `notes`. A bare array is not accepted.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { X, BookOpen, ArrowUpRight } from 'lucide-react';
+import { X, ArrowUpRight } from 'lucide-react';
 import type { Book, MetadataFields, ReadingStatus } from '../domain/types';
 import { CoverImage } from './CoverImage';
 import { UploadedCoverImage } from './UploadedCoverImage';
@@ -17,9 +17,8 @@ export function BookCover({ book, covers = false, small = false }: { book: Pick<
   const providerId = book.cover?.kind === 'provider' ? book.cover.coverId : book.coverId;
   const image = !local && covers && providerId ? `https://covers.openlibrary.org/b/id/${providerId}-M.jpg?default=false` : undefined;
   return <div className={`book-cover ${small ? 'small' : ''}`} style={{ '--book-color': bookColor(book.title) } as React.CSSProperties}>
-    <div className="cover-type"><span className="cover-ornament">V</span><strong>{book.title}</strong><span className="cover-rule" /><span>{book.authors.join(' · ') || 'Author unknown'}</span></div>
+    <div className="cover-type"><strong>{book.title}</strong><span>{book.authors.join(' · ')}</span></div>
     {local ? <UploadedCoverImage key={local.revision} {...local} /> : image && <CoverImage key={image} src={image} />}
-    <span className="book-binding" />
   </div>;
 }
 export function Modal({ title, children, onClose, wide = false }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
@@ -38,7 +37,7 @@ export function Modal({ title, children, onClose, wide = false }: { title: strin
   </dialog>;
 }
 export function EmptyState({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
-  return <div className="empty-state"><div className="empty-icon"><BookOpen size={28} strokeWidth={1.3} /></div><h3>{title}</h3><p>{children}</p>{action}</div>;
+  return <div className="empty-state"><h3>{title}</h3><p>{children}</p>{action}</div>;
 }
 export function ErrorMessage({ message }: { message?: string }) {
   return message ? <p className="error-message" role="alert">{message}</p> : null;

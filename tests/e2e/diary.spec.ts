@@ -12,12 +12,12 @@ test('primary and secondary Layers, purpose, notes and personal rating survive r
   await detail.getByRole('combobox', { name: 'Classification confidence', exact: true }).selectOption('tentative');
   await detail.getByLabel('Classification rationale', { exact: true }).fill('Useful for this task; I may revisit the placement.');
   await detail.getByRole('button', { name: 'Save details', exact: true }).click();
-  await expect(detail.getByText(/Origin: user/)).toBeVisible();
+  await expect(detail.getByText(/user · user-selected/)).toBeVisible();
   await detail.getByRole('tab', { name: 'Notes', exact: true }).click();
   await detail.getByRole('textbox', { name: 'Notes', exact: true }).fill('<script>window.diaryExecuted=true</script>\nA private idea മലയാളം');
   await detail.getByRole('combobox', { name: 'Your rating', exact: true }).selectOption('4');
   await detail.getByRole('button', { name: 'Save notes', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('notes are saved');
+  await expect(page.getByRole('status')).toContainText('Notes saved');
   await page.reload();
   await page.getByRole('button', { name: 'Open Reading for a Reason', exact: true }).click();
   detail = page.getByRole('dialog', { name: 'Reading for a Reason', exact: true });
@@ -39,7 +39,7 @@ test('finish, correction and an explicit reread do not count session pages twice
   await addGoal(page, 'pages', 100);
   await addGoal(page, 'books', 3);
   await addGoal(page, 'minutes', 120);
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   await page.getByRole('button', { name: 'Open A Reading Journey', exact: true }).click();
   const detail = page.getByRole('dialog');
   await detail.getByRole('tab', { name: 'Reading', exact: true }).click();
@@ -53,12 +53,12 @@ test('finish, correction and an explicit reread do not count session pages twice
   await detail.getByLabel('Reading status', { exact: true }).selectOption('reading');
   await detail.getByLabel('Reading status', { exact: true }).selectOption('finished');
   await detail.getByRole('button', { name: 'Correct', exact: true }).click();
-  const correction = detail.locator('form').filter({ hasText: 'Correct reading entry' });
+  const correction = detail.locator('form').filter({ hasText: 'Edit entry' });
   await correction.getByLabel('Pages read this session', { exact: true }).fill('15');
   await correction.getByRole('button', { name: 'Save correction', exact: true }).click();
   await expect(detail.getByText('15 pages · 30 minutes · page 20', { exact: true })).toBeVisible();
   await detail.getByRole('button', { name: 'Start a reread', exact: true }).click();
-  const logForm = detail.locator('form').filter({ hasText: 'A little reading, logged' });
+  const logForm = detail.locator('form').filter({ hasText: 'Log reading' });
   await logForm.getByLabel('Current page', { exact: true }).fill('');
   await logForm.getByLabel('Pages read this session', { exact: true }).fill('5');
   await logForm.getByLabel('Digital progress (%)', { exact: true }).fill('75');
@@ -69,7 +69,7 @@ test('finish, correction and an explicit reread do not count session pages twice
   await expect(goalCard(page, 'pages read').locator('.goal-number')).toHaveText('20 / 100');
   await expect(goalCard(page, 'minutes read').locator('.goal-number')).toHaveText('30 / 120');
   await expect(goalCard(page, 'books finished').locator('.goal-number')).toHaveText('2 / 3');
-  await page.getByText('How your progress is counted', { exact: true }).click();
+  await page.getByText('How progress is counted', { exact: true }).click();
   await expect(page.getByText(/Finishing a book adds no extra pages/)).toBeVisible();
   await page.reload();
   const backup = await exportBackup(page);

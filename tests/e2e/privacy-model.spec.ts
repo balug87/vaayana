@@ -11,16 +11,16 @@ test('online and cover controls stop fresh provider and cover requests after rel
   await page.goto('/');
   await addManual(page, 'Private Notes Never Leave');
   await closeDetail(page);
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   await setPreference(page, /^Online lookup/, false);
   await setPreference(page, /^Load book covers/, false);
   await page.reload();
   await navigate(page, 'Discover');
   await page.getByLabel('Interests', { exact: true }).fill('Astronomy');
-  await page.getByRole('button', { name: 'Find my next read', exact: true }).click();
+  await page.getByRole('button', { name: 'Find books', exact: true }).click();
   await expect(page.getByText(/Online lookup is off/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Find my next read', exact: true })).toBeEnabled();
-  await navigate(page, 'My library');
+  await expect(page.getByRole('button', { name: 'Find books', exact: true })).toBeEnabled();
+  await navigate(page, 'Library');
   await page.getByRole('button', { name: 'Open Private Notes Never Leave', exact: true }).click();
   await page.getByRole('tab', { name: 'Sources', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Refresh metadata', exact: true })).toBeDisabled();
@@ -42,7 +42,7 @@ test('optional model requires consent and unsupported-worker failure preserves b
   await download.click();
   await expect(page.getByText('Basic fallback', { exact: true })).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'The local semantic model is ready.' })).toHaveCount(0);
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   await expect(page.getByRole('button', { name: 'Open Baseline Survives Without AI', exact: true })).toBeVisible();
   expect(remote).toEqual([]);
 });
@@ -66,7 +66,7 @@ test('mocked stalled model worker can be cancelled without changing the diary', 
   await expect(page.getByText('Downloading', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Cancel model download', exact: true }).click();
   await expect(page.getByText('Basic fallback', { exact: true })).toBeVisible();
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   await expect(page.getByRole('button', { name: 'Open A Model Is Optional', exact: true })).toBeVisible();
 });
 
@@ -89,14 +89,14 @@ test('stalled mock cover request is cancelled when cover loading is disabled', a
     await page.goto('/');
     await enableOnline(page);
     await setPreference(page, /^Load book covers/, true);
-    await navigate(page, 'My library');
+    await navigate(page, 'Library');
     await page.getByRole('button', { name: 'Add a book', exact: true }).first().click();
     const add = page.getByRole('dialog', { name: 'Add a book', exact: true });
     await add.getByLabel('Search title, author or ISBN', { exact: true }).fill('Thinking');
     await add.getByRole('button', { name: 'Search', exact: true }).click();
     await started;
     await closeDetail(page);
-    await navigate(page, 'Settings & backup');
+    await navigate(page, 'Settings');
     await setPreference(page, /^Load book covers/, false);
     releaseCover();
     await expect.poll(() => cancelled.length, { timeout: 5000 }).toBeGreaterThan(0);

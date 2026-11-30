@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Images, Search, X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import type { CoverReviewCandidate, CoverReviewEntry, Settings } from '../domain/types';
 import type { CoverReviewsState } from '../hooks/useCoverReviews';
 import { approveCoverCandidate, saveSettings, skipCoverReview } from '../data/repository';
@@ -110,25 +110,24 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
     finally { if (mounted.current) setOperation(undefined); }
   }
   return <>
-    <div className="page-heading"><div><div className="eyebrow"><span /> YOUR CHOICE, ONE COVER AT A TIME</div><h1>Review covers<span className="heading-dot">.</span></h1><p>Compare the pictures and provider details with your saved book. Nothing here is approved automatically.</p></div><Images size={30} aria-hidden="true" /></div>
-    {!permitted && <section className="notice warning cover-review-permission" aria-label="Cover review permissions"><div><strong>Online lookup and cover previews are off.</strong><p>You can read saved options and skip books. Finding or approving covers needs both permissions. Enabling them sends book titles/authors or identifiers and cover requests to Open Library, never your notes or photos. It does not enable automatic fetching or AI.</p><button className="secondary-button" disabled={busy} onClick={() => void enable()}>Enable online lookup and cover previews</button></div></section>}
-    {permitted && !online && <p className="notice subtle">You’re offline. Saved option text remains available, and you can approve a saved choice locally. Finding new options and uncached pictures need a connection.</p>}
+    <div className="page-heading"><div><h1>Covers</h1><p>Nothing is applied until you approve it.</p></div></div>
+    {!permitted && <section className="notice warning cover-review-permission" aria-label="Cover review permissions"><div><strong>Online lookup and cover previews are off.</strong><p>Needed to find and approve covers. Sends titles and authors to Open Library.</p><button className="secondary-button" disabled={busy} onClick={() => void enable()}>Enable online lookup and cover previews</button></div></section>}
+    {permitted && !online && <p className="notice subtle">You’re offline. You can still approve saved options.</p>}
     <div className="cover-review-tools">
       <div className="view-switch" role="group" aria-label="Cover review filter">{(['pending', 'skipped'] as const).map(value => <button key={value} aria-pressed={filter === value} onClick={() => { setFilter(value); setPage(0); }}>{value === 'pending' ? 'Needs review' : 'Skipped'} ({merged.filter(entry => entry.decision === value).length})</button>)}</div>
       <button className="secondary-button" disabled={busy || !permitted || !online || !visible.length} onClick={() => void find(visible)}><Search size={16} /> Find options for these books</button>
       {operation?.kind === 'find' && <button className="text-button" onClick={() => controller.current?.abort()}><X size={15} /> Cancel finding options</button>}
     </div>
-    <p className="small-print">Up to 6 books per page and 12 distinct cover options per book. Searches run one at a time through the shared provider queue. Opening this page starts no searches; previews load only near the screen. Saved options and skips stay on this device; only an approved cover is included in backups.</p>
     <div role="status" aria-live="polite" aria-label="Cover review status" className="cover-review-status">{operation?.kind === 'find' ? `Finding options ${operation.index} of ${operation.total}…` : message}</div>
     <ErrorMessage message={reviews.error} />
     {reviews.error && <button className="secondary-button" onClick={reviews.reload}>Retry loading cover review</button>}
-    {reviews.loading ? <p role="status">Loading saved cover options…</p> : !filtered.length && !reviews.error ? <EmptyState title={filter === 'skipped' ? 'No skipped books' : 'No covers waiting for review'}>{filter === 'skipped' ? 'Books you skip will appear here. Find options again when you want to revisit one.' : 'Uncertain and unmatched cover lookups appear here. Uploaded photos and approved covers are protected.'}</EmptyState> : null}
+    {reviews.loading ? <p role="status">Loading saved cover options…</p> : !filtered.length && !reviews.error ? <EmptyState title={filter === 'skipped' ? 'No skipped books' : 'No covers waiting for review'}>{''}</EmptyState> : null}
     <div className="cover-review-board" aria-label="Books needing cover review">
       {visible.map(entry => {
         const workId = entry.target.workId, finding = operation?.kind === 'find' && operation.workId === workId;
         const cards = entry.candidates.slice(0, shown[workId] ?? 6);
         return <section className="cover-review-book" key={workId} aria-label={`Cover review for ${entry.target.title}`} aria-busy={finding}>
-          <div className="cover-review-local"><BookCover book={{ title: entry.target.title, authors: entry.target.authors, cover: entry.target.cover, id: workId }} covers={permitted} /><div><span className="eyebrow">YOUR SAVED BOOK</span><h2>{entry.target.title}</h2><p>{entry.target.authors.join(' · ') || 'Author unknown'}</p><p className="small-print">Only the cover can change here.</p><button className="text-button" onClick={() => onSelectBook(workId)}>Open book / upload photo</button></div></div>
+          <div className="cover-review-local"><BookCover book={{ title: entry.target.title, authors: entry.target.authors, cover: entry.target.cover, id: workId }} covers={permitted} /><div><span className="eyebrow">Your book</span><h2>{entry.target.title}</h2><p>{entry.target.authors.join(' · ') || 'Author unknown'}</p><button className="text-button" onClick={() => onSelectBook(workId)}>Open book / upload photo</button></div></div>
           <div className="cover-review-options">
             <p className="cover-review-reason">{entry.reason || (entry.failureCode === 'ambiguous' ? 'Several records may match. No cover was chosen automatically.' : 'No verified cover is saved from this lookup. Find options to compare them yourself.')}</p>
             {entry.responseTruncated && <p className="small-print">More search records exist. These options are not the complete catalog and do not establish a unique match.</p>}

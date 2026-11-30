@@ -30,7 +30,7 @@ async function blockExternalRequests(page: Page, baseURL: string) {
 }
 
 async function previewInventedCatalog(page: Page, document: unknown = inventedCatalog) {
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   await page.getByLabel('Import backup or catalog', { exact: true }).setInputFiles(
     fileUpload('synthetic-cover-catalog.json', JSON.stringify(document)),
   );
@@ -46,7 +46,7 @@ test('automatic cover fetching starts off and manual or imported books never con
   await page.getByRole('checkbox', { name: /^I reviewed the catalog/ }).check();
   await page.getByRole('button', { name: 'Import reviewed catalog', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Review import before writing', exact: true })).not.toBeVisible();
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   for (const title of ['Synthetic Manual Cover', ...inventedCatalog.books.map(book => book.title)]) {
     await expect(page.getByRole('button', { name: `Open ${title}`, exact: true })).toBeVisible();
   }
@@ -136,7 +136,7 @@ async function commitCatalog(page: Page) {
 }
 
 async function enableAutomaticCovers(page: Page) {
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   await setPreference(page, /^Automatically fetch book covers/, true);
   await expect(page.getByRole('checkbox', { name: /^Online lookup/ })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: /^Load book covers/ })).toBeChecked();
@@ -171,7 +171,7 @@ async function syntheticPhoto(page: Page, mimeType = 'image/png', color = '#9966
 }
 
 async function openBook(page: Page, title: string) {
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   await page.getByRole('button', { name: `Open ${title}`, exact: true }).click();
   return page.getByRole('dialog', { name: title, exact: true });
 }
@@ -199,7 +199,7 @@ test('opt-in covers existing and newly imported books, skips uncertainty and nev
   const diaryMarker = 'Synthetic diary text never belongs in a provider query.';
   await detail.getByRole('textbox', { name: 'Notes', exact: true }).fill(diaryMarker);
   await detail.getByRole('button', { name: 'Save notes', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('notes are saved');
+  await expect(page.getByRole('status')).toContainText('Notes saved');
   await closeDetail(page);
   const before = (await exportBackup(page)).document;
   await enableAutomaticCovers(page);
@@ -232,7 +232,7 @@ test('opt-in covers existing and newly imported books, skips uncertainty and nev
     const nextNetwork = await mockCoverNetwork(destination, baseURL!, {});
     const next = await destination.newPage();
     await next.goto('./');
-    await navigate(next, 'Settings & backup');
+    await navigate(next, 'Settings');
     await next.getByLabel('Import backup or catalog', { exact: true }).setInputFiles(fileUpload('synthetic-provider-covers.json', JSON.stringify(exported)));
     await expect(next.getByRole('heading', { name: 'Review import before writing', exact: true })).toBeVisible();
     await next.getByRole('checkbox', { name: 'I reviewed the merge and any restore decisions.', exact: true }).check();
@@ -302,8 +302,8 @@ test('a persistent cover-claim storage failure halts until an explicit retry aft
   expect(settled).toBeGreaterThanOrEqual(1);
   expect(settled).toBeLessThanOrEqual(2);
   for (let change = 0; change < 3; change++) {
-    await navigate(page, 'My library');
-    await navigate(page, 'Settings & backup');
+    await navigate(page, 'Library');
+    await navigate(page, 'Settings');
     await expect(page.getByRole('alert').filter({ hasText: /storage|cover/i }).first()).toBeVisible();
   }
   // Mounts, renders and navigations must never trigger another attempt.
@@ -439,7 +439,7 @@ for (const withoutLocks of [false, true]) {
       await expect.poll(() => network.queries.length).toBe(1);
       second = await context.newPage();
       await second.goto('./');
-      await navigate(second, 'Settings & backup');
+      await navigate(second, 'Settings');
       await expect(second.getByRole('checkbox', { name: /^Automatically fetch book covers/ })).toBeChecked();
       await expect(second.getByLabel('Cover fetching status', { exact: true })).toBeVisible();
       expect(network.queries).toEqual([title]);
@@ -513,7 +513,7 @@ test('an imported book deletion prevents the pending provider answer from recrea
   const network = await mockCoverNetwork(context, baseURL!, { [title]: 'hold' });
   try {
     await page.goto('./');
-    await navigate(page, 'Settings & backup');
+    await navigate(page, 'Settings');
     for (const snapshot of ['before', 'after']) {
       await page.getByLabel('Import backup or catalog', { exact: true }).setInputFiles(
         fileURLToPath(new URL(`./fixtures/catalog-deletion-${snapshot}.backup.json`, import.meta.url)),
@@ -592,7 +592,7 @@ test.describe('portable local cover photos', () => {
       const nextNetwork = await mockCoverNetwork(destination, baseURL!, {});
       const next = await destination.newPage();
       await next.goto('./');
-      await navigate(next, 'Settings & backup');
+      await navigate(next, 'Settings');
       await next.getByLabel('Import backup or catalog', { exact: true }).setInputFiles(fileUpload('synthetic-cover-backup.json', exported.text));
       await expect(next.getByRole('heading', { name: 'Review import before writing', exact: true })).toBeVisible();
       await next.getByRole('checkbox', { name: 'I reviewed the merge and any restore decisions.', exact: true }).check();
@@ -643,7 +643,7 @@ test('previously enabled online lookup and remote image display do not consent t
   await page.goto('./');
   await addManual(page, 'Synthetic Previous Cover Preference');
   await closeDetail(page);
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   await setPreference(page, /^Online lookup/, true);
   await setPreference(page, /^Load book covers/, true);
   await page.reload();
@@ -651,7 +651,7 @@ test('previously enabled online lookup and remote image display do not consent t
   await page.getByRole('checkbox', { name: /^I reviewed the catalog/ }).check();
   await page.getByRole('button', { name: 'Import reviewed catalog', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Review import before writing', exact: true })).not.toBeVisible();
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   await page.reload();
   const exported = (await exportBackup(page)).document;
   expect(exported.entities.works).toHaveLength(3);

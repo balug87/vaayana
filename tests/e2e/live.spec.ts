@@ -26,7 +26,7 @@ test('LIVE real Open Library lookup and both discovery lanes show sourced result
   });
   await page.goto('/');
   await enableOnline(page);
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   await page.getByRole('button', { name: 'Add a book', exact: true }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Add a book', exact: true });
   await dialog.getByLabel('Search title, author or ISBN', { exact: true }).fill('Thinking Fast and Slow Daniel Kahneman');
@@ -42,8 +42,8 @@ test('LIVE real Open Library lookup and both discovery lanes show sourced result
   await navigate(page, 'Discover');
   await page.getByLabel('Interests', { exact: true }).fill('Psychology');
   await page.getByRole('combobox', { name: 'Book language', exact: true }).selectOption({ label: 'English' });
-  await page.getByRole('button', { name: 'Find my next read', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Find my next read', exact: true })).toBeEnabled({ timeout: 40000 });
+  await page.getByRole('button', { name: 'Find books', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Find books', exact: true })).toBeEnabled({ timeout: 40000 });
   await Promise.allSettled(diagnosticReads);
   report.providerQueryDiagnostics = queryDiagnostics;
   report.deepenResultCount = await page.locator('.recommendation-card').count();
@@ -52,7 +52,7 @@ test('LIVE real Open Library lookup and both discovery lanes show sourced result
   report.deepenSourceUrls = await page.getByRole('link', { name: 'Source', exact: true }).evaluateAll(links => links.map(link => (link as HTMLAnchorElement).href));
   await expect(page.locator('.recommendation-reason').first()).toContainText(/psychology/i);
   await page.screenshot({ path: 'docs/qa/live-discovery-deepen.png', fullPage: true });
-  await page.getByRole('tab', { name: /^Expand your interests/ }).click();
+  await page.getByRole('tab', { name: /^Expand/ }).click();
   report.expandResultCount = await page.locator('.recommendation-card').count();
   await writeFile('docs/qa/live-provider-measurements.json', JSON.stringify(report, null, 2));
   await expect(page.locator('.recommendation-card').first()).toBeVisible();
@@ -98,7 +98,7 @@ test('LIVE consented MiniLM initialization, real local rerank, cached re-enable 
     await diary.getByRole('tab', { name: 'Notes', exact: true }).click();
     await diary.getByRole('textbox', { name: 'Notes', exact: true }).fill('A public synthetic note retained after optional model removal.');
     await diary.getByRole('button', { name: 'Save notes', exact: true }).click();
-    await expect(page.getByRole('status')).toContainText('notes are saved');
+    await expect(page.getByRole('status')).toContainText('Notes saved');
     await closeDetail(page);
     await enableOnline(page);
     report.browserVersion = context.browser()?.version();
@@ -161,7 +161,7 @@ test('LIVE consented MiniLM initialization, real local rerank, cached re-enable 
     expect(sanityScores.psychology).toBeGreaterThan(sanityScores.dragonFiction);
     await navigate(page, 'Discover');
     await page.getByLabel('Interests', { exact: true }).fill('Decision making');
-    await page.getByRole('button', { name: 'Find my next read', exact: true }).click();
+    await page.getByRole('button', { name: 'Find books', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Decisions in Practice', exact: true })).toBeVisible();
     const rerankStarted = Date.now();
     await page.getByRole('button', { name: 'Use semantic matching', exact: true }).click();
@@ -169,7 +169,7 @@ test('LIVE consented MiniLM initialization, real local rerank, cached re-enable 
     report.realRerankWallMs = Date.now() - rerankStarted;
     await page.screenshot({ path: 'docs/qa/live-semantic.png', fullPage: true });
     await page.reload();
-    await navigate(page, 'Settings & backup');
+    await navigate(page, 'Settings');
     await expect(page.getByText('Rule-based', { exact: true })).toBeVisible();
     await page.getByRole('checkbox', { name: /^I agree to download the optional model/ }).check();
     const cachedStarted = Date.now();
@@ -178,7 +178,7 @@ test('LIVE consented MiniLM initialization, real local rerank, cached re-enable 
     report.cachedReenableWallMs = Date.now() - cachedStarted;
     await context.setOffline(true);
     await page.reload();
-    await navigate(page, 'Settings & backup');
+    await navigate(page, 'Settings');
     await expect(page.getByText('Rule-based', { exact: true })).toBeVisible();
     await page.getByRole('checkbox', { name: /^I agree to download the optional model/ }).check();
     const offlineStarted = Date.now();
@@ -193,12 +193,12 @@ test('LIVE consented MiniLM initialization, real local rerank, cached re-enable 
     report.cachedOfflineError = await page.getByRole('alert').isVisible() ? await page.getByRole('alert').textContent() : undefined;
     if (await page.getByText('Semantic ready', { exact: true }).isVisible()) {
       await navigate(page, 'Discover');
-      await page.getByRole('button', { name: 'Find my next read', exact: true }).click();
+      await page.getByRole('button', { name: 'Find books', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Use semantic matching', exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Use semantic matching', exact: true }).click();
       await expect(page.getByText('LOCAL SEMANTIC MATCH', { exact: true })).toBeVisible();
       report.cachedOfflineInferenceSucceeded = true;
-      await navigate(page, 'Settings & backup');
+      await navigate(page, 'Settings');
     } else report.cachedOfflineInferenceSucceeded = false;
     await context.setOffline(false);
     page.once('dialog', dialog => dialog.accept());
@@ -208,7 +208,7 @@ test('LIVE consented MiniLM initialization, real local rerank, cached re-enable 
     report.afterRemoval = removed;
     expect(Object.keys(removed.cacheEntries).some(name => name.startsWith('vaayana-semantic-'))).toBe(false);
     for (const name of Object.keys(before.cacheEntries)) expect(removed.cacheEntries[name]).toBe(before.cacheEntries[name]);
-    await navigate(page, 'My library');
+    await navigate(page, 'Library');
     await expect(page.getByRole('button', { name: 'Open Local Model Smoke Diary', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Open Local Model Smoke Diary', exact: true }).click();
     await page.getByRole('tab', { name: 'Notes', exact: true }).click();

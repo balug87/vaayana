@@ -41,7 +41,7 @@ describe('actual global cover and local-photo controls', () => {
     const notify = vi.fn(); let book = (await getSnapshot()).books[0];
     const view = render(createElement(BookCoverPhoto, { book, notify }));
     fireEvent.change(view.getByLabelText('Upload cover photo'), { target: { files: [new File(['photo'], 'private-original.png', { type: 'image/png' })] } });
-    await waitFor(() => expect(notify).toHaveBeenCalledWith('Photo saved locally. It was not sent to a server.'));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith('Photo saved.'));
     book = (await getSnapshot()).books[0];
     expect(book.cover).toMatchObject({ kind: 'uploaded', width: 32, height: 48 }); expect(book.id).toBe(workId);
     view.rerender(createElement(BookCoverPhoto, { book, notify }));

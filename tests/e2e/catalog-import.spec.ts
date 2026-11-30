@@ -63,7 +63,8 @@ async function observeRequests(page: Page) {
 
 test('format guide, downloadable examples and schemas are scoped; copied example and both formats preview safely', async ({ page }, info) => {
   await page.goto('./');
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
+  await page.getByText('Import formats and limits', { exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Two accepted JSON formats', exact: true })).toBeVisible();
   const links = [
     'Read the full import format guide', 'Download catalog example', 'Download catalog JSON Schema',
@@ -143,7 +144,7 @@ test('catalog preview cancellation and additive repeated import preserve diary a
   await detail.getByRole('tab', { name: 'Notes', exact: true }).click();
   await detail.getByRole('textbox', { name: 'Notes', exact: true }).fill('Synthetic existing diary note.');
   await detail.getByRole('button', { name: 'Save notes', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('notes are saved');
+  await expect(page.getByRole('status')).toContainText('Notes saved');
   await closeDetail(page);
   const before = (await exportBackup(page)).document;
   await upload(page, catalog);
@@ -184,7 +185,7 @@ test('catalog preview cancellation and additive repeated import preserve diary a
   expect(first.document.entities.importReceipts.find(receipt => receipt.catalog)?.catalog).toEqual({
     actualCount: 3, declaredCount: 99, unknownAuthorCount: 1, notes: catalog.notes, unverified: true,
   });
-  await navigate(page, 'My library');
+  await navigate(page, 'Library');
   await page.getByRole('button', { name: 'Open Synthetic Uncertain Catalog', exact: true }).click();
   await page.getByRole('tab', { name: 'Sources', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Unverified catalog sources', exact: true })).toBeVisible();
@@ -192,7 +193,7 @@ test('catalog preview cancellation and additive repeated import preserve diary a
   await expect(page.getByText('Original author: Unknown author', { exact: true })).toBeVisible();
   await expect(page.getByText(catalog.books[2].notes!, { exact: true })).toBeVisible();
   await closeDetail(page);
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   await upload(page, catalog);
   await expect(page.getByText(/This file has already been imported/)).toBeVisible();
   await commitCatalog(page);
@@ -206,7 +207,7 @@ test('catalog preview cancellation and additive repeated import preserve diary a
   try {
     const next = await destination.newPage();
     await next.goto('./');
-    await navigate(next, 'Settings & backup');
+    await navigate(next, 'Settings');
     await upload(next, first.document);
     await expect(next.getByText('Detected format: Vaayana backup', { exact: true })).toBeVisible();
     await commitBackup(next);
@@ -219,7 +220,7 @@ test('catalog preview cancellation and additive repeated import preserve diary a
 
 test('explicit catalog defaults restage, reset review and survive a pre-import backup without inventing history', async ({ page }) => {
   await page.goto('./');
-  await navigate(page, 'Settings & backup');
+  await navigate(page, 'Settings');
   await upload(page, catalog);
   await catalogReview(page).check();
   const shelf = page.getByRole('combobox', { name: 'Starting shelf for new catalog books', exact: true });
@@ -287,7 +288,7 @@ test('an older changed-source catalog keeps an imported deletion unless explicit
     try {
       const page = await context.newPage();
       await page.goto('./');
-      await navigate(page, 'Settings & backup');
+      await navigate(page, 'Settings');
       for (const snapshot of ['before', 'after']) {
         await page.getByLabel('Import backup or catalog', { exact: true }).setInputFiles(
           fileURLToPath(new URL(`./fixtures/catalog-deletion-${snapshot}.backup.json`, import.meta.url)),
