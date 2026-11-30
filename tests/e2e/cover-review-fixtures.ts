@@ -45,6 +45,8 @@ export async function mockReviewNetwork(
 ) {
   const origin = new URL(baseURL).origin;
   const searches: ObservedRequest[] = [];
+  // Free-text fallback searches, kept apart so the numbered replies still line up.
+  const fallbacks: ObservedRequest[] = [];
   const images: ObservedRequest[] = [];
   const unexpected: string[] = [];
   const failed: string[] = [];
@@ -121,6 +123,11 @@ export async function mockReviewNetwork(
       return route.abort();
     }
 
+    // The free-text fallback (no "title:" phrase) answers empty and stays out of the numbered replies.
+    if (!(url.searchParams.get('q') ?? '').startsWith('title:')) {
+      fallbacks.push(observed);
+      return route.fulfill({ json: { numFound: 0, start: 0, numFoundExact: true, docs: [] }, headers: { 'access-control-allow-origin': '*' } }).catch(() => {});
+    }
     const index = searches.length;
     searches.push(observed);
     const reply = typeof respond === 'function' ? respond(url, index) : respond[index];

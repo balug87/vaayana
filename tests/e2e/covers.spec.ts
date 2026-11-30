@@ -95,8 +95,16 @@ async function mockCoverNetwork(context: BrowserContext, baseURL: string, result
       return route.abort();
     }
     const query = url.searchParams.get('q') ?? '';
+    // The free-text fallback (no "title:" phrase) answers empty and is not counted as a title lookup.
+    if (!query.startsWith('title:')) {
+      return route.fulfill({ json: { numFound: 0, start: 0, numFoundExact: true, docs: [] }, headers: { 'access-control-allow-origin': '*' } }).catch(() => {});
+    }
     const title = query.match(/^title:"(.*?)" AND author:"/)?.[1] ?? '';
     const author = query.match(/ AND author:"(.*)"$/)?.[1] ?? '';
+    // A retry with the title before the colon ("C++" for "C++: ...") answers empty and is not counted.
+    if (!Object.hasOwn(results, title) && Object.keys(results).some(known => known.startsWith(`${title}:`))) {
+      return route.fulfill({ json: { numFound: 0, start: 0, numFoundExact: true, docs: [] }, headers: { 'access-control-allow-origin': '*' } }).catch(() => {});
+    }
     queries.push(title);
     const queryNumber = queries.length;
     if (!Object.hasOwn(results, title)) {

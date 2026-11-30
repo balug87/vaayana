@@ -3,6 +3,7 @@ import { db, DEFAULT_SETTINGS, getMeta, mutate, newId, readEntities, stamp } fro
 import { COVER_LIMITS, base64ToCoverBytes, bytesToBase64, validateCoverJpeg } from './cover-validation';
 import { serializePortableBackup } from './portable-backup';
 import { assert, textValue } from './validation';
+import { COVER_MATCHER_VERSION } from '../services/covers';
 export { COVER_LIMITS } from './cover-validation';
 
 const jobs = () => db.table<CoverJob, string>('coverJobs');
@@ -87,7 +88,8 @@ async function target(workId: ID): Promise<CoverLookupTarget | undefined> {
   const workKey = identifiers.find((row) => row.scheme === 'open-library-work')?.value;
   const editionKey = identifiers.find((row) => row.scheme === 'open-library-edition')?.value;
   const state = await db.entity('coverStates').where('workId').equals(workId).first();
-  const queryFingerprint = JSON.stringify([edition.id, metadata.title, metadata.authors, isbn ?? null, workKey ?? null, editionKey ?? null]);
+  // The matcher version is part of the fingerprint: new matching rules look up old no-match books once more.
+  const queryFingerprint = JSON.stringify([`cover-v${COVER_MATCHER_VERSION}`, edition.id, metadata.title, metadata.authors, isbn ?? null, workKey ?? null, editionKey ?? null]);
   return { workId, editionId: edition.id, title: metadata.title, authors: metadata.authors,
     ...(isbn ? { isbn } : {}), ...(workKey ? { workKey } : {}), ...(editionKey ? { editionKey } : {}),
     queryFingerprint, coverRevision: coverRevision(state), cover: describeCover(state, metadata.coverId) };

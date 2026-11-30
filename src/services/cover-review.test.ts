@@ -27,8 +27,10 @@ describe('explicit cover option lookup through real saved-state guards', () => {
     vi.mocked(findCoverOptions).mockImplementation(actual.findCoverOptions);
     const doc = (id: number) => ({ key: `/works/OL${id}W`, title: option.title, author_name: option.authors, cover_i: id });
     const replies = [[], [doc(99), doc(100)], [doc(101)]];
-    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
-      const docs = replies[fetcher.mock.calls.length - 1];
+    // Exact searches follow the reply sequence; the free-text fallback answers empty.
+    const isPhrase = (url: unknown) => new URL(String(url)).searchParams.get('q')?.startsWith('title:') ?? false;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      const docs = isPhrase(url) ? replies[fetcher.mock.calls.filter(call => isPhrase(call[0])).length - 1] : [];
       return new Response(JSON.stringify({ numFound: docs.length, docs }));
     });
     const shared = new MetadataClient(fetcher, 0);
@@ -47,14 +49,15 @@ describe('explicit cover option lookup through real saved-state guards', () => {
       setNetworkPreferences({ onlineLookup: true, covers: true, autoFetchCovers: false });
       const oldEntry = (await repository.getCoverReviewEntries())[0], before = (await repository.getSnapshot()).books[0];
       expect(await fetchCoverReviewOptions(oldEntry, new AbortController().signal)).toEqual({ applied: true });
-      expect(fetcher).toHaveBeenCalledTimes(2);
+      // Three calls so far: exact search and free-text fallback (automatic), then one exact search (review).
+      expect(fetcher).toHaveBeenCalledTimes(3);
       const first = (await repository.getCoverReviewEntries())[0];
       expect(first.candidates.map(candidate => candidate.coverId)).toEqual([99, 100]);
       expect(first.decision).toBe('pending'); expect((await repository.getSnapshot()).books[0]).toEqual(before);
       expect(await repository.skipCoverReview(workId, { attemptId: first.attemptId, queryFingerprint: first.queryFingerprint, expectedCoverRevision: first.expectedCoverRevision })).toEqual({ applied: true });
       // Reusing a prior entry must still query the current saved identity, not reuse its cached options.
       expect(await fetchCoverReviewOptions(oldEntry, new AbortController().signal)).toEqual({ applied: true });
-      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(fetcher).toHaveBeenCalledTimes(4);
       const fresh = (await repository.getCoverReviewEntries())[0];
       expect(fresh.candidates.map(candidate => candidate.coverId)).toEqual([101]);
       expect(fresh.decision).toBe('pending'); expect(fresh.attemptId).not.toBe(first.attemptId);
@@ -62,7 +65,7 @@ describe('explicit cover option lookup through real saved-state guards', () => {
       const after = (await repository.getSnapshot()).books[0];
       expect(after.cover).toMatchObject({ kind: 'provider', coverId: 101 });
       expect([after.title, after.authors, after.notes, after.personalRating]).toEqual([before.title, before.authors, before.notes, before.personalRating]);
-      expect(new Set(fetcher.mock.calls.map(call => String(call[0]))).size).toBe(1);
+      expect(new Set(fetcher.mock.calls.map(call => String(call[0]))).size).toBe(2); // The exact search URL and the free-text fallback URL only.
     } finally { shared.dispose(); }
   });
   it('revisits a legacy no-candidate attempt and saves options, NEVER a chosen cover or metadata', async () => {

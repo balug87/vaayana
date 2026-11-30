@@ -500,6 +500,7 @@ for (const symbol of ['C++', 'C#']) {
     const title = `${symbol}: Synthetic Review Language`;
     const network = await mockReviewNetwork(context, baseURL!, [
       { docs: [reviewProviderDoc(8601, title.replace(symbol, 'C'))] },
+      { docs: [] }, // Automatic retry with the title before the colon finds nothing.
       { docs: [reviewProviderDoc(8602, title)] },
     ]);
     try {
