@@ -41,7 +41,7 @@ export async function mockReviewNetwork(
   context: BrowserContext,
   baseURL: string,
   respond: ReviewReply[] | ((url: URL, index: number) => ReviewReply),
-  options: { holdImages?: boolean } = {},
+  options: { holdImages?: boolean; missingImages?: number[] } = {},
 ) {
   const origin = new URL(baseURL).origin;
   const searches: ObservedRequest[] = [];
@@ -111,6 +111,8 @@ export async function mockReviewNetwork(
         return route.abort();
       }
       images.push(observed);
+      // Open Library answers a missing picture with a 404 that has no CORS header.
+      if (options.missingImages?.includes(Number(match[1]))) return route.fulfill({ status: 404, body: 'Not found' }).catch(() => {});
       if (options.holdImages) await wait(`image-${images.length}`);
       return route.fulfill({
         contentType: 'image/png', body: generatedPixel,

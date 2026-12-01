@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import { getNetworkPreferences, subscribeNetworkPreferences } from '../services/network';
 
 /** Fetch only near the viewport, with cancellation owned by this mounted image. */
-export function CoverImage({ src }: { src: string }) {
+/** onUnavailable: called once when the provider has no picture at this address (not for offline or cancelled loads). */
+export function CoverImage({ src, onUnavailable }: { src: string; onUnavailable?: () => void }) {
   const ref = useRef<HTMLImageElement>(null);
   useEffect(() => {
     const image = ref.current!;
@@ -20,12 +21,17 @@ export function CoverImage({ src }: { src: string }) {
       const requestController = controller;
       try {
         const response = await fetch(src, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: requestController.signal });
-        if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) return;
+        // No picture at this address (for example a 404): tell the parent, keep the typographic cover.
+        if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) { if (!disposed) onUnavailable?.(); return; }
         const blob = await response.blob();
         if (disposed || requestController.signal.aborted || !permitted() || !isOnline()) return;
         objectUrl = URL.createObjectURL(blob);
         image.src = objectUrl;
-      } catch { /* Network/CORS/cancellation failures leave the local typographic cover. */ }
+      } catch {
+        // Network/CORS/cancellation failures leave the local typographic cover. Open Library answers a
+        // missing picture with a 404 that has no CORS header, so a failure while online also means unavailable.
+        if (!disposed && !requestController.signal.aborted && isOnline() && permitted()) onUnavailable?.();
+      }
     }
     const offline = () => { controller.abort(); controller = new AbortController(); started = false; };
     const online = () => { void load(); };

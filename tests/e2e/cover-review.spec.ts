@@ -542,3 +542,26 @@ test('the page opens on books with saved options, and the tab stays where the re
     expectReviewPrivacy(network);
   } finally { network.releaseAll(); }
 });
+
+test('options whose picture does not exist are hidden, and a book with only missing pictures says so', async ({ page, context, baseURL }) => {
+  const mixed = 'Synthetic Mixed Pictures';
+  const dead = 'Synthetic Missing Pictures';
+  // Automatic lookups find nothing; manual searches return options. 8902, 8903 and 8904 have no picture.
+  const network = await mockReviewNetwork(context, baseURL!, [
+    { docs: [] }, { docs: [] },
+    { docs: [reviewProviderDoc(8901, mixed), reviewProviderDoc(8902, mixed)] },
+    { docs: [reviewProviderDoc(8903, dead), reviewProviderDoc(8904, dead)] },
+  ], { missingImages: [8902, 8903, 8904] });
+  try {
+    await seedUnmatched(page, [mixed, dead]);
+    await openReview(page); await enableReviewOnly(page);
+    await bookRegion(page, mixed).getByRole('button', { name: 'Find options', exact: true }).click();
+    await expect(optionWithId(page, mixed, 8901)).toBeVisible();
+    await expect(optionWithId(page, mixed, 8902)).toHaveCount(0);
+    await expect(bookRegion(page, mixed).getByRole('article')).toHaveCount(1);
+    await bookRegion(page, dead).getByRole('button', { name: 'Find options', exact: true }).click();
+    await expect(bookRegion(page, dead).getByText('Open Library lists covers for this book, but none of the pictures exist. Upload a photo instead.', { exact: true })).toBeVisible();
+    await expect(bookRegion(page, dead).getByRole('article')).toHaveCount(0);
+    expectReviewPrivacy(network);
+  } finally { network.releaseAll(); }
+});
