@@ -26,6 +26,9 @@ const decisionsFor = (preview: Awaited<ReturnType<typeof previewImport>>) => Obj
 beforeEach(fresh);
 afterEach(() => { vi.restoreAllMocks(); });
 
+/** Goal end date 30 days after today: goals then hold both the fixed November dates and "now". */
+const goalEnd = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+
 describe('local catalog and protected personal edits', () => {
   it('starts empty, keeps unknown fields and Unicode, searches locally, and persists holdings', async () => {
     expect((await getSnapshot()).books).toEqual([]);
@@ -105,8 +108,8 @@ describe('local catalog and protected personal edits', () => {
 describe('reading diary and goals', () => {
   it('counts explicit session amounts and finishes once; rereads need an explicit new cycle', async () => {
     const id = await addBook({ title: 'Book', pageCount: 200 });
-    await saveGoal({ metric: 'pages', target: 200, startDate: '2026-11-01', endDate: '2026-11-30' });
-    await saveGoal({ metric: 'books', target: 2, startDate: '2026-11-01', endDate: '2026-11-30' });
+    await saveGoal({ metric: 'pages', target: 200, startDate: '2026-11-01', endDate: goalEnd });
+    await saveGoal({ metric: 'books', target: 2, startDate: '2026-11-01', endDate: goalEnd });
     await logSession({ workId: id, pages: 40, minutes: 20, page: 40, occurredAt: '2026-11-10T12:00:00.000Z' });
     await setStatus(id, 'paused'); await setStatus(id, 'reading');
     await setStatus(id, 'finished', { occurredAt: '2026-11-11T12:00:00.000Z' });
@@ -122,7 +125,7 @@ describe('reading diary and goals', () => {
   });
   it('backdated, repeated, corrected and deleted page bookmarks never inflate page goals', async () => {
     const id = await addBook({ title: 'Book', pageCount: 200 });
-    await saveGoal({ metric: 'pages', target: 200, startDate: '2026-11-01', endDate: '2026-11-30' });
+    await saveGoal({ metric: 'pages', target: 200, startDate: '2026-11-01', endDate: goalEnd });
     const later = await logSession({ workId: id, page: 100, occurredAt: '2026-11-02T12:00:00.000Z' });
     const earlier = await logSession({ workId: id, page: 50, occurredAt: '2026-11-01T12:00:00.000Z' });
     await logSession({ workId: id, page: 100, occurredAt: '2026-11-02T13:00:00.000Z' });
@@ -208,7 +211,7 @@ describe('safe backup staging and atomic merge', () => {
     const id = await addBook({ title: 'My correction', candidate: candidate(), formats: ['physical', 'digital'], purpose: 'Understand systems', primaryLayer: 'mind-expanding' });
     await updateBook(id, { notes: 'Private note', personalRating: 4 });
     await logSession({ workId: id, pages: 20, minutes: 10 });
-    await saveGoal({ metric: 'pages', target: 100, startDate: '2026-11-01', endDate: '2026-11-30' });
+    await saveGoal({ metric: 'pages', target: 100, startDate: '2026-11-01', endDate: goalEnd });
     await db.table('candidateCache').put({ id: 'cache', secret: 'replaceable' });
     await db.table('embeddings').put({ id: 'model', values: [1, 2] });
     const document = await backupObject();
@@ -225,7 +228,7 @@ describe('safe backup staging and atomic merge', () => {
   it('same-file and overlapping snapshots do not duplicate books, sessions, notes or goals', async () => {
     const id = await addBook({ title: 'Book' }); await updateBook(id, { notes: 'First' });
     await logSession({ workId: id, pages: 10 });
-    await saveGoal({ metric: 'pages', target: 50, startDate: '2026-11-01', endDate: '2026-11-30' });
+    await saveGoal({ metric: 'pages', target: 50, startDate: '2026-11-01', endDate: goalEnd });
     const first = await exportBackup();
     await updateBook(id, { notes: 'Second' }); await logSession({ workId: id, pages: 20 });
     const second = await exportBackup();
