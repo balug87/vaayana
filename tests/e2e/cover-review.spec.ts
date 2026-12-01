@@ -513,3 +513,32 @@ for (const symbol of ['C++', 'C#']) {
     } finally { network.releaseAll(); }
   });
 }
+
+test('the page opens on books with saved options, and the tab stays where the reader puts it', async ({ page, context, baseURL }) => {
+  const withOptions = 'Synthetic Tab With Options';
+  const withoutOptions = 'Synthetic Tab Without Options';
+  // Automatic lookups (two books) find nothing; the manual search for one book finds two options.
+  const network = await mockReviewNetwork(context, baseURL!, [
+    { docs: [] }, { docs: [] },
+    { docs: [reviewProviderDoc(8801, withOptions), reviewProviderDoc(8802, withOptions)] },
+  ]);
+  try {
+    await seedUnmatched(page, [withOptions, withoutOptions]);
+    await openReview(page); await enableReviewOnly(page);
+    // No options yet: only "Needs review" and "Skipped" exist.
+    await expect(page.getByRole('button', { name: /^With options/ })).toHaveCount(0);
+    await findOptions(page, withOptions);
+    // Finding options does not move the reader to another tab.
+    await expect(page.getByRole('button', { name: 'Needs review (2)', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(bookRegion(page, withoutOptions)).toBeVisible();
+    // On the next visit, the page opens on the books that have pictures to approve.
+    await page.reload();
+    await openReview(page);
+    await expect(page.getByRole('button', { name: 'With options (1)', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(bookRegion(page, withOptions)).toBeVisible();
+    await expect(bookRegion(page, withoutOptions)).toHaveCount(0);
+    await page.getByRole('button', { name: 'Needs review (2)', exact: true }).click();
+    await expect(bookRegion(page, withoutOptions)).toBeVisible();
+    expectReviewPrivacy(network);
+  } finally { network.releaseAll(); }
+});

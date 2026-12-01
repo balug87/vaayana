@@ -21,7 +21,10 @@ type Operation = { kind: 'find' | 'approve' | 'skip' | 'enable'; workId?: string
 export default function CoverReview({ reviews, settings, notify, onSelectBook }: {
   reviews: CoverReviewsState; settings: Settings; notify(message: string): void; onSelectBook(id: string): void;
 }) {
-  const [filter, setFilter] = useState<'pending' | 'skipped'>('pending');
+  // 'options' shows only books that already have pictures to approve. The page opens on it once, when
+  // options exist at load; after that the tab only changes when the reader picks one.
+  const [filter, setFilter] = useState<'options' | 'pending' | 'skipped'>('pending');
+  const tabChosen = useRef(false);
   const [page, setPage] = useState(0);
   const [shown, setShown] = useState<Record<string, number>>({});
   const [operation, setOperation] = useState<Operation>();
@@ -45,7 +48,19 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
   const merged = [...reviews.entries];
   if (currentActive && !merged.some(entry => entry.target.workId === currentActive.target.workId)) merged.push(currentActive);
   merged.sort((a, b) => a.target.title.localeCompare(b.target.title) || a.target.workId.localeCompare(b.target.workId));
-  const filtered = merged.filter(entry => entry.decision === filter);
+  // Books in review that already have saved cover options.
+  const hasOptions = (entry: CoverReviewEntry) => entry.decision === 'pending' && entry.candidates.length > 0;
+  const inFilter = (entry: CoverReviewEntry, value: 'options' | 'pending' | 'skipped') => value === 'options' ? hasOptions(entry) : entry.decision === value;
+  const optionCount = merged.filter(hasOptions).length;
+  // With no options saved, the "With options" tab is hidden and "Needs review" shows instead.
+  const activeTab = filter === 'options' && optionCount === 0 ? 'pending' : filter;
+  // Choose the first tab once, after the saved reviews have loaded.
+  useEffect(() => {
+    if (reviews.loading || tabChosen.current) return;
+    tabChosen.current = true;
+    if (optionCount > 0) setFilter('options');
+  }, [reviews.loading, optionCount]);
+  const filtered = merged.filter(entry => inFilter(entry, activeTab));
   const pageIndex = Math.min(page, Math.max(0, Math.ceil(filtered.length / 6) - 1));
   const visible = filtered.slice(pageIndex * 6, (pageIndex + 1) * 6);
   const errorFor = (workId: string, value: string) => setErrors(previous => ({ ...previous, [workId]: value }));
@@ -114,14 +129,14 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
     {!permitted && <section className="notice warning cover-review-permission" aria-label="Cover review permissions"><div><strong>Online lookup and cover previews are off.</strong><p>Needed to find and approve covers. Sends titles and authors to Open Library.</p><button className="secondary-button" disabled={busy} onClick={() => void enable()}>Enable online lookup and cover previews</button></div></section>}
     {permitted && !online && <p className="notice subtle">You’re offline. You can still approve saved options.</p>}
     <div className="cover-review-tools">
-      <div className="view-switch" role="group" aria-label="Cover review filter">{(['pending', 'skipped'] as const).map(value => <button key={value} aria-pressed={filter === value} onClick={() => { setFilter(value); setPage(0); }}>{value === 'pending' ? 'Needs review' : 'Skipped'} ({merged.filter(entry => entry.decision === value).length})</button>)}</div>
+      <div className="view-switch" role="group" aria-label="Cover review filter">{(optionCount ? ['options', 'pending', 'skipped'] as const : ['pending', 'skipped'] as const).map(value => <button key={value} aria-pressed={activeTab === value} onClick={() => { setFilter(value); setPage(0); }}>{value === 'options' ? 'With options' : value === 'pending' ? 'Needs review' : 'Skipped'} ({merged.filter(entry => inFilter(entry, value)).length})</button>)}</div>
       <button className="secondary-button" disabled={busy || !permitted || !online || !visible.length} onClick={() => void find(visible)}><Search size={16} /> Find options for these books</button>
       {operation?.kind === 'find' && <button className="text-button" onClick={() => controller.current?.abort()}><X size={15} /> Cancel finding options</button>}
     </div>
     <div role="status" aria-live="polite" aria-label="Cover review status" className="cover-review-status">{operation?.kind === 'find' ? `Finding options ${operation.index} of ${operation.total}…` : message}</div>
     <ErrorMessage message={reviews.error} />
     {reviews.error && <button className="secondary-button" onClick={reviews.reload}>Retry loading cover review</button>}
-    {reviews.loading ? <p role="status">Loading saved cover options…</p> : !filtered.length && !reviews.error ? <EmptyState title={filter === 'skipped' ? 'No skipped books' : 'No covers waiting for review'}>{''}</EmptyState> : null}
+    {reviews.loading ? <p role="status">Loading saved cover options…</p> : !filtered.length && !reviews.error ? <EmptyState title={activeTab === 'skipped' ? 'No skipped books' : 'No covers waiting for review'}>{''}</EmptyState> : null}
     <div className="cover-review-board" aria-label="Books needing cover review">
       {visible.map(entry => {
         const workId = entry.target.workId, finding = operation?.kind === 'find' && operation.workId === workId;
@@ -133,7 +148,7 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
             {entry.responseTruncated && <p className="small-print">More search records exist. These options are not the complete catalog and do not establish a unique match.</p>}
             <ErrorMessage message={errors[workId]} />
             <div className="inline-actions cover-review-book-actions"><button className="secondary-button" disabled={busy || !permitted || !online} onClick={() => void find([entry])}>{finding ? 'Finding options…' : entry.decision === 'skipped' ? 'Find options again' : 'Find options'}</button>{entry.decision !== 'skipped' && <button className="text-button" disabled={busy} onClick={() => void skip(entry)}>Skip this book</button>}</div>
-            {finding ? <p role="status">Finding cover options. Your current cover is unchanged…</p> : !entry.candidates.length ? <p className="cover-review-no-options">No saved cover options. Choose Find options to search from this book’s current details. Older unmatched lookups did not retain pictures.</p> : <>
+            {finding ? <p role="status">Finding cover options. Your current cover is unchanged…</p> : !entry.candidates.length ? <p className="cover-review-no-options">No saved cover options. Choose Find options to search again, or upload a photo.</p> : <>
               <div className="cover-review-candidates">{cards.map((candidate, index) => <article className="cover-review-candidate" key={candidate.coverId} aria-label={`Cover option ${index + 1} for ${entry.target.title}`}>
                 <BookCover book={{ title: candidate.title, authors: candidate.authors, coverId: candidate.coverId }} covers={permitted} />
                 <h3>{candidate.title}</h3><p className="cover-review-author">{candidate.authors.join(' · ') || 'Provider author not supplied'}</p>

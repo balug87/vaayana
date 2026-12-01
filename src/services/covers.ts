@@ -173,7 +173,9 @@ function searchPlan(input: CoverLookupInput): { query: URLSearchParams; canAutoP
   // Exact searches are sorted by edition count: a cut-off page then still holds the largest works.
   const plan = [{ query: new URLSearchParams({ q: phrase(input.title), fields: SEARCH_FIELDS, limit: '12', sort: 'editions' }), canAutoPick: true }];
   if (main) plan.push({ query: new URLSearchParams({ q: phrase(main), fields: SEARCH_FIELDS, limit: '12', sort: 'editions' }), canAutoPick: true });
-  plan.push({ query: new URLSearchParams({ q: [main ?? input.title, author].filter(Boolean).join(' '), fields: SEARCH_FIELDS, limit: '12' }), canAutoPick: false });
+  // Free-text search returns nothing when the text has "&", so write it as "and" here (exact searches keep "&").
+  const freeText = [main ?? input.title, author].filter(Boolean).join(' ').replace(/\s*&\s*/g, ' and ');
+  plan.push({ query: new URLSearchParams({ q: freeText, fields: SEARCH_FIELDS, limit: '12' }), canAutoPick: false });
   return plan;
 }
 
