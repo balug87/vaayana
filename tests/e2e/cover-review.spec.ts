@@ -560,8 +560,45 @@ test('options whose picture does not exist are hidden, and a book with only miss
     await expect(optionWithId(page, mixed, 8902)).toHaveCount(0);
     await expect(bookRegion(page, mixed).getByRole('article')).toHaveCount(1);
     await bookRegion(page, dead).getByRole('button', { name: 'Find options', exact: true }).click();
-    await expect(bookRegion(page, dead).getByText('Open Library lists covers for this book, but none of the pictures exist. Upload a photo instead.', { exact: true })).toBeVisible();
+    await expect(bookRegion(page, dead).getByText('The listed covers for this book have no pictures. Upload a photo instead.', { exact: true })).toBeVisible();
     await expect(bookRegion(page, dead).getByRole('article')).toHaveCount(0);
     expectReviewPrivacy(network);
+  } finally { network.releaseAll(); }
+});
+
+test('a Google Books key in Settings adds Google options that are approved only by the reader, and the key is not exported', async ({ page, context, baseURL }) => {
+  const title = 'Synthetic Google Option Book';
+  const key = 'AIzaSyTestKey_ABCDEFGHIJKLMNOPQRSTUVW';
+  const googleItems = [{ id: 'gVolume12345', volumeInfo: { title, authors: [author], publishedDate: '2019', imageLinks: { thumbnail: 'http://x' } } }];
+  // Automatic lookup and the manual Open Library search find nothing; Google has one volume.
+  const network = await mockReviewNetwork(context, baseURL!, [{ docs: [] }, { docs: [] }], { googleItems });
+  try {
+    await seedUnmatched(page, [title]);
+    await openReview(page); await enableReviewOnly(page);
+    // Save the key in Settings.
+    await navigate(page, 'Settings');
+    await page.getByLabel('Google Books API key', { exact: true }).fill(key);
+    await page.getByRole('button', { name: 'Save key', exact: true }).click();
+    await expect(page.getByText('On · key saved in this browser', { exact: true })).toBeVisible();
+    // Find options: the Google option shows its picture and its Google Books page.
+    await openReview(page);
+    await findOptions(page, title);
+    const googleOption = bookRegion(page, title).getByRole('article').filter({ has: page.getByRole('link', { name: 'Google Books page' }) });
+    await expect(googleOption).toHaveCount(1);
+    await expect(googleOption.locator('img')).toBeVisible();
+    // The search sends the title, author and key, and no diary text; the site address is the only referrer.
+    const search = new URL(network.googleSearches[0].url);
+    expect(search.searchParams.get('q')).toBe(`intitle:"${title}" inauthor:"${author}"`);
+    expect(search.searchParams.get('key')).toBe(key);
+    expect(network.googleSearches[0].referer).toBe(`${new URL(baseURL!).origin}/`);
+    expect(network.googleImages.length).toBeGreaterThan(0);
+    // Approve: the book gets the Google cover.
+    await googleOption.getByRole('button', { name: 'Approve cover', exact: true }).click();
+    await expect(page.getByText('Cover approved. Only the cover changed.', { exact: true })).toBeVisible();
+    const backup = await exportBackup(page);
+    expect(backup.document.entities.coverStates[0].google?.volumeId).toBe('gVolume12345');
+    // The key never goes into a backup.
+    expect(JSON.stringify(backup.document)).not.toContain(key);
+    expect(network.unexpected).toEqual([]);
   } finally { network.releaseAll(); }
 });

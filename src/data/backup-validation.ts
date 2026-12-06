@@ -66,6 +66,8 @@ const definitions: Record<EntityTable, [Shape, Shape?]> = {
   coverStates: [{ workId: id }, { uploaded, provider: (v) => shape(v, {
     coverId: (n) => { integer(n); assert((n as number) > 0, 'Invalid provider cover ID.'); },
     source: choices('open-library'), fetchedAt: date,
+  }), google: (v) => shape(v, {
+    volumeId: (s) => assert(typeof s === 'string' && /^[A-Za-z0-9_-]{8,20}$/.test(s), 'Invalid Google Books volume ID.'), fetchedAt: date,
   }) }],
   works: [{ title: str, authors: array(short) }, { preferredEditionId: id, initialStatus: choices('to-read', 'wishlist'), catalogFamilyId: id }],
   editions: [{ workId: id, metadata }, { catalogProvenance: array(catalogProvenance, BACKUP_LIMITS.arrayLength) }],

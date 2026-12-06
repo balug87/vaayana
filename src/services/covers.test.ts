@@ -34,7 +34,7 @@ describe('conservative cover-only lookup', () => {
     expect(await resolveCover(input, options)).toMatchObject({ status: 'found', coverId: 345, matchedBy: 'title-author', sourceUrl: 'https://openlibrary.org/works/OL123W' });
     const url = new URL(String(options.fetcher.mock.calls[0][0]));
     expect(url.searchParams.get('q')).toBe('title:"The Imaginary Orchard" AND author:"Nora Example"');
-    expect(url.searchParams.get('fields')).toBe('key,title,author_name,cover_i,first_publish_year,edition_count');
+    expect(url.searchParams.get('fields')).toBe('key,title,author_name,cover_i,first_publish_year,edition_count,editions,editions.key,editions.title,editions.cover_i');
     expect(input).toEqual(original);
   });
   it('picks the only matching work with a cover when Open Library has a duplicate work without one', async () => {
@@ -90,6 +90,18 @@ describe('conservative cover-only lookup', () => {
     ['Invented Guide Vol. 2', 'Invented Guide Vol. 1'],
   ])('never collapses meaningful title symbols/volume identity: %s versus %s', async (title, providerTitle) => {
     expect(await resolveCover({ ...input, title }, client({ numFound: 1, docs: [{ ...doc, title: providerTitle }] }))).toMatchObject({ status: 'no-match' });
+  });
+  it('matches a translated edition title and uses that edition and its cover', async () => {
+    // The work is filed under its original title; the English edition matched the search.
+    const work = { ...doc, title: 'Les vergers imaginaires', cover_i: 100, edition_count: 30,
+      editions: { numFound: 1, docs: [{ key: '/books/OL55M', title: 'The Imaginary Orchard', cover_i: 555 }] } };
+    expect(await resolveCover(input, client({ numFound: 1, docs: [work] }))).toMatchObject({ status: 'found', coverId: 555, sourceUrl: 'https://openlibrary.org/books/OL55M' });
+    // Without an edition cover, the work cover is used.
+    const noEditionCover = { ...work, editions: { numFound: 1, docs: [{ key: '/books/OL55M', title: 'The Imaginary Orchard' }] } };
+    expect(await resolveCover(input, client({ numFound: 1, docs: [noEditionCover] }))).toMatchObject({ status: 'found', coverId: 100 });
+    // An edition with the same title as its work is not added twice (no false tie).
+    const same = { ...doc, edition_count: 3, editions: { numFound: 1, docs: [{ key: '/books/OL56M', title: 'The Imaginary Orchard', cover_i: 556 }] } };
+    expect(await resolveCover(input, client({ numFound: 1, docs: [same] }))).toMatchObject({ status: 'found', coverId: 345 });
   });
   it('rejects truncated result sets instead of guessing uniqueness', async () => {
     expect(await resolveCover(input, client({ numFound: 50, docs: [doc] }))).toMatchObject({ status: 'ambiguous' });
@@ -223,7 +235,7 @@ describe('conservative cover-only lookup', () => {
     expect(result.candidates).toHaveLength(11);
     expect(result.candidates?.[0]).toMatchObject({ coverId: 10, firstPublishYear: 2020 });
     expect(result.candidates?.every(candidate => !('sourceUrl' in candidate) && !('publishedDate' in candidate))).toBe(true);
-    expect(result.candidates?.slice(1).every(candidate => candidate.firstPublishYear === undefined)).toBe(true);
+    expect(result.candidates?.slice(1).every(candidate => candidate.source === 'open-library' && candidate.firstPublishYear === undefined)).toBe(true);
     const unsafe = [null, { ...doc, key: 'https://untrusted.invalid/works/OL1W' }, { ...doc, cover_i: -1 }, { ...doc, title: 'x'.repeat(1001) }, { ...doc, key: `/works/OL${'1'.repeat(110)}W` }];
     expect((await findCoverOptions(input, client({ numFound: unsafe.length, docs: unsafe }))).candidates).toEqual([]);
   });
@@ -234,7 +246,7 @@ describe('conservative cover-only lookup', () => {
     expect([...url.searchParams.keys()].sort()).toEqual(['fields', 'limit', 'q', 'sort']);
     expect(url.searchParams.get('sort')).toBe('editions');
     expect(url.searchParams.get('limit')).toBe('12');
-    expect(url.searchParams.get('fields')).toBe('key,title,author_name,cover_i,first_publish_year,edition_count');
+    expect(url.searchParams.get('fields')).toBe('key,title,author_name,cover_i,first_publish_year,edition_count,editions,editions.key,editions.title,editions.cover_i');
   });
   it('manual review honors master/image consent, offline state and revocation without requiring automatic consent', async () => {
     const options = client({});
@@ -251,5 +263,51 @@ describe('conservative cover-only lookup', () => {
     await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
     setNetworkPreferences({ onlineLookup: true, covers: false });
     await rejected;
+  });
+});
+
+describe('Google Books review options', () => {
+  // In-memory localStorage for the API key (unit tests run in Node).
+  const values = new Map<string, string>();
+  const googleFetch = vi.fn<typeof fetch>();
+  beforeEach(() => {
+    values.clear(); googleFetch.mockReset();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => void values.set(k, v), removeItem: (k: string) => void values.delete(k) });
+    vi.stubGlobal('fetch', googleFetch);
+    values.set('vaayana:google-books-api-key', 'AIzaSyTestKey_ABCDEFGHIJKLMNOPQRSTUVW');
+    setNetworkPreferences({ onlineLookup: true, covers: true, autoFetchCovers: true });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const input = { title: 'The Imaginary Orchard', authors: ['Nora Example'] };
+  const volume = { id: 'gVolume12345', volumeInfo: { title: 'The Imaginary Orchard', authors: ['Nora Example'], publishedDate: '2019', imageLinks: { thumbnail: 'http://x' } } };
+  const empty = () => new MetadataClient(vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({ numFound: 0, docs: [] }))), 0);
+
+  it('adds Google options after Open Library ones, for review only', async () => {
+    googleFetch.mockResolvedValue(new Response(JSON.stringify({ items: [volume] })));
+    const result = await resolveCover(input, { client: empty() });
+    // Never applied automatically, even with the same title and author.
+    expect(result).toMatchObject({ status: 'no-match', candidates: [{ source: 'google-books', volumeId: 'gVolume12345', evidence: 'exact-title-author', publishedDate: '2019' }] });
+    expect(googleFetch).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the Open Library options when Google fails', async () => {
+    googleFetch.mockResolvedValue(new Response('{}', { status: 429 }));
+    const docs = [{ key: '/works/OL1W', title: 'Another Orchard', author_name: ['Nora Example'], cover_i: 9 }];
+    const client = new MetadataClient(vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({ numFound: 1, docs }))), 0);
+    const result = await resolveCover(input, { client });
+    expect(result).toMatchObject({ status: 'no-match', candidates: [{ source: 'open-library', coverId: 9 }] });
+    expect(result.status === 'no-match' && result.candidates?.length).toBe(1);
+  });
+
+  it('does not ask Google when Open Library already found the cover', async () => {
+    const docs = [{ key: '/works/OL1W', title: 'The Imaginary Orchard', author_name: ['Nora Example'], cover_i: 9 }];
+    const client = new MetadataClient(vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({ numFound: 1, docs }))), 0);
+    expect(await resolveCover(input, { client })).toMatchObject({ status: 'found', coverId: 9 });
+    expect(googleFetch).not.toHaveBeenCalled();
+  });
+
+  it('adds Google options in a manual review too', async () => {
+    googleFetch.mockResolvedValue(new Response(JSON.stringify({ items: [volume] })));
+    expect(await findCoverOptions(input, { client: empty() })).toMatchObject({ candidates: [{ source: 'google-books' }] });
   });
 });

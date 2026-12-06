@@ -1,4 +1,6 @@
-import type { Book, CoverReviewCandidate } from '../domain/types';
+import type { Book, CoverReviewCandidate, GoogleBooksCoverCandidate, OpenLibraryCoverCandidate } from '../domain/types';
+import { getGoogleBooksKey, searchGoogleVolumes } from './google-books';
+import { candidateKey } from '../domain/cover-options';
 import { MetadataClient, MetadataServiceError, metadataClient, normalizeIsbn, toIsbn13 } from './books';
 import { abortError, canUseNetwork, getNetworkPreferences, subscribeNetworkPreferences, throwIfAborted } from './network';
 
@@ -22,8 +24,8 @@ const record = (value: unknown): Record<string, unknown> => value && typeof valu
 const coverId = (value: unknown): number | undefined => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 1_000_000_000 ? value : undefined;
 const firstCover = (value: unknown): number | undefined => Array.isArray(value) ? value.map(coverId).find(Boolean) : undefined;
 const escapeQuery = (value: string) => value.replace(/[\\"]/g, '\\$&');
-function reviewCandidates(input: CoverLookupInput, values: unknown[], identifierUnconfirmed = false): CoverReviewCandidate[] {
-  const candidates = new Map<number, CoverReviewCandidate>();
+function reviewCandidates(input: CoverLookupInput, values: unknown[], identifierUnconfirmed = false): OpenLibraryCoverCandidate[] {
+  const candidates = new Map<number, OpenLibraryCoverCandidate>();
   // Cleaned names, so "A Person, B Person" or "(trans. ...)" notes do not hide a real match.
   const localAuthors = cleanAuthorNames(input.authors).map(nameKey);
   for (const value of values.slice(0, 12)) {
@@ -33,7 +35,7 @@ function reviewCandidates(input: CoverLookupInput, values: unknown[], identifier
     const title = doc.title.trim();
     const authors = Array.isArray(doc.author_name) ? doc.author_name.filter((v): v is string => typeof v === 'string').map(v => v.trim()).filter(v => v && v.length <= 500).slice(0, 20) : [];
     const names = authors.map(nameKey);
-    const evidence: CoverReviewCandidate['evidence'] = !titlesMatch(input.title, title) ? 'title-differs' :
+    const evidence: OpenLibraryCoverCandidate['evidence'] = !titlesMatch(input.title, title) ? 'title-differs' :
       !localAuthors.length || !names.length ? 'author-unverified' : !names.includes(localAuthors[0]) ? 'author-differs' :
       identifierUnconfirmed ? 'identifier-unconfirmed' : 'exact-title-author';
     const ids = doc.cover_i !== undefined ? [doc.cover_i] : Array.isArray(doc.covers) ? doc.covers : [];
@@ -57,7 +59,7 @@ function providerKey(value: string, kind: 'edition' | 'work'): string {
 /* ---------- Matching helpers (cover lookups only) ---------- */
 
 /** Bump this when the matching rules change, so older no-match results are looked up again once. */
-export const COVER_MATCHER_VERSION = 2;
+export const COVER_MATCHER_VERSION = 3;
 
 /** Text used to compare names: also ignores punctuation that only changes the spelling of initials. */
 const nameKey = (value: string): string => normalizeCoverText(value).replace(/\([^)]*\)/g, ' ').replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -113,7 +115,7 @@ const titlesMatch = (local: string, provider: string): boolean => titleMatch(loc
 interface SearchDoc { key: string; title: string; names: string[]; cover?: number; editions: number }
 function readDoc(value: unknown): SearchDoc | undefined {
   const doc = record(value);
-  if (typeof doc.key !== 'string' || !/^\/works\/OL\d+W$/.test(doc.key) || typeof doc.title !== 'string' || !doc.title.trim()) return undefined;
+  if (typeof doc.key !== 'string' || !/^\/(?:works\/OL\d+W|books\/OL\d+M)$/.test(doc.key) || typeof doc.title !== 'string' || !doc.title.trim()) return undefined;
   const names = Array.isArray(doc.author_name) ? doc.author_name.filter((v): v is string => typeof v === 'string').map(nameKey) : [];
   const editions = Number.isSafeInteger(doc.edition_count) && Number(doc.edition_count) > 0 ? Number(doc.edition_count) : 0;
   return { key: doc.key, title: doc.title, names, cover: coverId(doc.cover_i), editions };
@@ -158,7 +160,29 @@ function pickCover(input: CoverLookupInput, docs: unknown[], truncatedFloor?: nu
 }
 
 /** Search fields: only what the cover decision needs. */
-const SEARCH_FIELDS = 'key,title,author_name,cover_i,first_publish_year,edition_count';
+const SEARCH_FIELDS = 'key,title,author_name,cover_i,first_publish_year,edition_count,editions,editions.key,editions.title,editions.cover_i';
+
+/**
+ * Open Library files a book under its work title, often the original-language title
+ * ("Les particules élémentaires"). A translated title ("Atomised") exists only on its edition.
+ * The search can return the edition that matched: when its title differs from the work title,
+ * add it as its own entry (edition key, edition title, edition cover), just before its work.
+ */
+export function withMatchedEditions(docs: unknown[]): unknown[] {
+  const result: unknown[] = [];
+  for (const value of docs) {
+    const doc = record(value);
+    const edition = record(Array.isArray(record(doc.editions).docs) ? (record(doc.editions).docs as unknown[])[0] : undefined);
+    // Only an edition with a valid key, a real title and a title different from the work title.
+    if (typeof edition.key === 'string' && /^\/books\/OL\d+M$/.test(edition.key) && typeof edition.title === 'string' && edition.title.trim() &&
+      typeof doc.title === 'string' && titleKey(edition.title) !== titleKey(doc.title)) {
+      result.push({ key: edition.key, title: edition.title, author_name: doc.author_name, edition_count: doc.edition_count,
+        cover_i: coverId(edition.cover_i) ?? doc.cover_i });
+    }
+    result.push(value);
+  }
+  return result;
+}
 
 /**
  * The searches to try, in order. Each one is a separate, rate-limited request.
@@ -177,6 +201,31 @@ function searchPlan(input: CoverLookupInput): { query: URLSearchParams; canAutoP
   const freeText = [main ?? input.title, author].filter(Boolean).join(' ').replace(/\s*&\s*/g, ' and ');
   plan.push({ query: new URLSearchParams({ q: freeText, fields: SEARCH_FIELDS, limit: '12' }), canAutoPick: false });
   return plan;
+}
+
+/**
+ * Google Books review options for a book (at most 6). Returns [] when Google Books is off or fails:
+ * a Google error must never hide the Open Library options. Cancellation is passed on.
+ */
+async function googleCandidates(input: CoverLookupInput, signal: AbortSignal, guard: () => Promise<void>): Promise<GoogleBooksCoverCandidate[]> {
+  if (!getGoogleBooksKey()) return [];
+  const author = cleanAuthorNames(input.authors)[0];
+  try {
+    await guard();
+    const volumes = await searchGoogleVolumes({ title: mainTitle(input.title) ?? input.title, author }, signal);
+    await guard();
+    const local = author ? nameKey(author) : undefined;
+    // Same labels as Open Library options: the reader sees how well each one matches.
+    return volumes.slice(0, 6).map(volume => ({
+      source: 'google-books' as const, volumeId: volume.volumeId, title: volume.title, authors: volume.authors,
+      evidence: !titlesMatch(input.title, volume.title) ? 'title-differs' as const : !local || !volume.authors.length ? 'author-unverified' as const :
+        volume.authors.map(nameKey).includes(local) ? 'exact-title-author' as const : 'author-differs' as const,
+      ...(volume.publishedDate ? { publishedDate: volume.publishedDate } : {}),
+    }));
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    return [];
+  }
 }
 
 /** Resolves a cover reference only. It never imports metadata, notes, photos or diary data. */
@@ -208,7 +257,7 @@ async function lookupCover(input: CoverLookupInput, options: CoverRequestOptions
   };
   try {
     // Candidates from an identifier lookup, kept for review if the searches find nothing better.
-    const identifierCandidates: CoverReviewCandidate[] = [];
+    const identifierCandidates: OpenLibraryCoverCandidate[] = [];
 
     /* ----- Step A: saved identifiers (automatic lookups only) ----- */
     if (!review && (input.editionKey || input.workKey || input.isbn && toIsbn13(input.isbn))) {
@@ -242,7 +291,7 @@ async function lookupCover(input: CoverLookupInput, options: CoverRequestOptions
     if (!normalizeCoverText(input.title) || !authors.length && !review) return { status: 'no-match', reason: 'A reliable title and author, ISBN, or provider record is needed.' };
     if (input.title.length > 1000 || input.authors.some(value => value.length > 500)) return { status: 'no-match', reason: 'The saved title or author is too long for a safe lookup.' };
 
-    const candidates = new Map<number, CoverReviewCandidate>(identifierCandidates.map(c => [c.coverId, c]));
+    const candidates = new Map<string, CoverReviewCandidate>(identifierCandidates.map(c => [candidateKey(c), c]));
     let responseTruncated = false, ambiguous = false;
     for (const step of searchPlan(input)) {
       // Review stops once it has options. Automatic lookups always try the subtitle-free search
@@ -253,9 +302,9 @@ async function lookupCover(input: CoverLookupInput, options: CoverRequestOptions
       catch (error) { if (error instanceof MetadataServiceError && error.code === 'NOT_FOUND') continue; throw error; }
       const data = record(response.data);
       if (!Array.isArray(data.docs) || !Number.isSafeInteger(data.numFound) || Number(data.numFound) < 0) throw new MetadataServiceError('INVALID_RESPONSE', 'The cover search response was incomplete.');
-      const docs = data.docs.slice(0, 12);
+      const docs = withMatchedEditions(data.docs.slice(0, 12));
       // Collect review options from every search (at most 12, no duplicates).
-      for (const candidate of reviewCandidates(input, docs)) if (candidates.size < 12 && !candidates.has(candidate.coverId)) candidates.set(candidate.coverId, candidate);
+      for (const candidate of reviewCandidates(input, docs)) if (candidates.size < 12 && !candidates.has(candidateKey(candidate))) candidates.set(candidateKey(candidate), candidate);
       const truncated = Number(data.numFound) > docs.length || data.docs.length > 12 || data.numFoundExact === false;
       if (review || !step.canAutoPick) { responseTruncated ||= truncated; continue; }
       // Cut-off page: only pick a work with more editions than any work on the page (see pickCover).
@@ -267,7 +316,10 @@ async function lookupCover(input: CoverLookupInput, options: CoverRequestOptions
       if (pick.doc) return { status: 'found', coverId: pick.doc.cover!, sourceUrl: `https://openlibrary.org${pick.doc.key}`, fetchedAt: response.fetchedAt, matchedBy: 'title-author' };
       ambiguous ||= pick.ambiguous === true;
     }
-    const options_ = [...candidates.values()];
+    // Google Books options come after Open Library ones. 12 options at most, with room for up to 4 from Google.
+    const google = await googleCandidates(input, controller.signal, guard);
+    const openLibraryRoom = 12 - Math.min(google.length, 4);
+    const options_ = [...[...candidates.values()].slice(0, openLibraryRoom), ...google].slice(0, 12);
     if (review) return { status: 'no-match', candidates: options_, responseTruncated,
       reason: !options_.length ? 'No cover options were found. Try editing the title or author, or upload a photo.' :
         !authors.length ? 'Title-only search: the saved author is unknown. Check each option carefully.' :

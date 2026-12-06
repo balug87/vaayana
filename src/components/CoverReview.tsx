@@ -7,6 +7,7 @@ import { fetchCoverReviewOptions, CoverReviewError } from '../services/cover-rev
 import { canReviewCovers, hasCoverReviewConsent } from '../services/covers';
 import { setNetworkPreferences, subscribeNetworkPreferences } from '../services/network';
 import { BookCover, EmptyState, ErrorMessage, ExternalLink } from './ui';
+import { candidateKey } from '../domain/cover-options';
 
 const evidence: Record<CoverReviewCandidate['evidence'], string> = {
   'exact-title-author': 'Title and author match. Check the edition and artwork.',
@@ -25,9 +26,9 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
   // options exist at load; after that the tab only changes when the reader picks one.
   const [filter, setFilter] = useState<'options' | 'pending' | 'skipped'>('pending');
   const tabChosen = useRef(false);
-  // Cover IDs whose picture does not exist at Open Library: their option cards are hidden.
-  const [missing, setMissing] = useState<Set<number>>(() => new Set());
-  const markMissing = (coverId: number) => setMissing(previous => previous.has(coverId) ? previous : new Set(previous).add(coverId));
+  // Options (by option key) whose picture does not exist: their cards are hidden.
+  const [missing, setMissing] = useState<Set<string>>(() => new Set());
+  const markMissing = (key: string) => setMissing(previous => previous.has(key) ? previous : new Set(previous).add(key));
   const [page, setPage] = useState(0);
   const [shown, setShown] = useState<Record<string, number>>({});
   const [operation, setOperation] = useState<Operation>();
@@ -97,11 +98,11 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
       if (controller.current === abort) controller.current = undefined;
     }
   }
-  async function approve(entry: CoverReviewEntry, coverId: number) {
+  async function approve(entry: CoverReviewEntry, optionKey: string) {
     if (busy || !hasCoverReviewConsent()) return;
     const workId = entry.target.workId; setOperation({ kind: 'approve', workId }); errorFor(workId, '');
     try {
-      const result = await approveCoverCandidate(workId, { ...identity(entry), coverId });
+      const result = await approveCoverCandidate(workId, { ...identity(entry), optionKey });
       if (result.applied) { setMessage('Cover approved. Only the cover changed.'); notify('Cover approved. Your book details, diary, and photos were not replaced.'); }
       else errorFor(workId, 'This choice is no longer current, or online/cover permission changed. Review the current book and find options again.');
     } catch { errorFor(workId, 'This cover could not be saved. Your previous cover is unchanged. Check local storage and try again.'); }
@@ -144,7 +145,7 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
       {visible.map(entry => {
         const workId = entry.target.workId, finding = operation?.kind === 'find' && operation.workId === workId;
         // Hide options with no real picture; if every saved option is missing, say so instead.
-        const usable = entry.candidates.filter(candidate => !missing.has(candidate.coverId));
+        const usable = entry.candidates.filter(candidate => !missing.has(candidateKey(candidate)));
         const cards = usable.slice(0, shown[workId] ?? 6);
         return <section className="cover-review-book" key={workId} aria-label={`Cover review for ${entry.target.title}`} aria-busy={finding}>
           <div className="cover-review-local"><BookCover book={{ title: entry.target.title, authors: entry.target.authors, cover: entry.target.cover, id: workId }} covers={permitted} /><div><span className="eyebrow">Your book</span><h2>{entry.target.title}</h2><p>{entry.target.authors.join(' · ') || 'Author unknown'}</p><button className="text-button" onClick={() => onSelectBook(workId)}>Open book / upload photo</button></div></div>
@@ -153,15 +154,23 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
             {entry.responseTruncated && <p className="small-print">More search records exist. These options are not the complete catalog and do not establish a unique match.</p>}
             <ErrorMessage message={errors[workId]} />
             <div className="inline-actions cover-review-book-actions"><button className="secondary-button" disabled={busy || !permitted || !online} onClick={() => void find([entry])}>{finding ? 'Finding options…' : entry.decision === 'skipped' ? 'Find options again' : 'Find options'}</button>{entry.decision !== 'skipped' && <button className="text-button" disabled={busy} onClick={() => void skip(entry)}>Skip this book</button>}</div>
-            {finding ? <p role="status">Finding cover options. Your current cover is unchanged…</p> : !entry.candidates.length ? <p className="cover-review-no-options">No saved cover options. Choose Find options to search again, or upload a photo.</p> : !usable.length ? <p className="cover-review-no-options">Open Library lists covers for this book, but none of the pictures exist. Upload a photo instead.</p> : <>
-              <div className="cover-review-candidates">{cards.map((candidate, index) => <article className="cover-review-candidate" key={candidate.coverId} aria-label={`Cover option ${index + 1} for ${entry.target.title}`}>
-                <BookCover book={{ title: candidate.title, authors: candidate.authors, coverId: candidate.coverId }} covers={permitted} onImageUnavailable={() => markMissing(candidate.coverId)} />
-                <h3>{candidate.title}</h3><p className="cover-review-author">{candidate.authors.join(' · ') || 'Provider author not supplied'}</p>
-                <p className="cover-review-evidence">{evidence[candidate.evidence]}</p>
-                <p className="small-print">{candidate.providerKey.startsWith('/books/') ? 'Edition record' : 'Work-level cover · edition not verified'}{candidate.publishedDate ? ` · Edition published ${candidate.publishedDate}` : candidate.firstPublishYear ? ` · First published ${candidate.firstPublishYear}` : ' · Publication year not supplied'}</p>
-                <ExternalLink href={`https://openlibrary.org${candidate.providerKey}`}>Open Library record</ExternalLink>
-                <button className="primary-button" disabled={busy || !permitted || entry.decision === 'skipped'} onClick={() => void approve(entry, candidate.coverId)}>Approve cover</button>
-              </article>)}</div>
+            {finding ? <p role="status">Finding cover options. Your current cover is unchanged…</p> : !entry.candidates.length ? <p className="cover-review-no-options">No saved cover options. Choose Find options to search again, or upload a photo.</p> : !usable.length ? <p className="cover-review-no-options">The listed covers for this book have no pictures. Upload a photo instead.</p> : <>
+              <div className="cover-review-candidates">{cards.map((candidate, index) => {
+                // Each option is an Open Library cover or a Google Books cover; both show the same facts.
+                const key = candidateKey(candidate);
+                const google = candidate.source === 'google-books';
+                const details = google ? `Google Books${candidate.publishedDate ? ` · Published ${candidate.publishedDate}` : ''}` :
+                  `${candidate.providerKey.startsWith('/books/') ? 'Edition record' : 'Work-level cover · edition not verified'}${candidate.publishedDate ? ` · Edition published ${candidate.publishedDate}` : candidate.firstPublishYear ? ` · First published ${candidate.firstPublishYear}` : ' · Publication year not supplied'}`;
+                return <article className="cover-review-candidate" key={key} aria-label={`Cover option ${index + 1} for ${entry.target.title}`}>
+                  <BookCover book={{ title: candidate.title, authors: candidate.authors, ...(google ? { cover: { kind: 'google', volumeId: candidate.volumeId } } : { coverId: candidate.coverId }) }} covers={permitted} onImageUnavailable={() => markMissing(key)} />
+                  <h3>{candidate.title}</h3><p className="cover-review-author">{candidate.authors.join(' · ') || 'Provider author not supplied'}</p>
+                  <p className="cover-review-evidence">{evidence[candidate.evidence]}</p>
+                  <p className="small-print">{details}</p>
+                  {google ? <ExternalLink href={`https://books.google.com/books?id=${encodeURIComponent(candidate.volumeId)}`}>Google Books page</ExternalLink>
+                    : <ExternalLink href={`https://openlibrary.org${candidate.providerKey}`}>Open Library record</ExternalLink>}
+                  <button className="primary-button" disabled={busy || !permitted || entry.decision === 'skipped'} onClick={() => void approve(entry, key)}>Approve cover</button>
+                </article>;
+              })}</div>
               {cards.length < usable.length && <button className="text-button" disabled={busy} onClick={() => setShown(previous => ({ ...previous, [workId]: 12 }))}>Show more cover options ({usable.length - cards.length})</button>}
               {entry.decision === 'skipped' && <p className="small-print">Skipped choices cannot be approved. Find options again to reopen this book.</p>}
             </>}

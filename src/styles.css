@@ -704,3 +704,7 @@ details[open] > summary { margin-bottom: 8px; }
 [data-reduced-motion='true'] *,
 [data-reduced-motion='true'] *::before,
 [data-reduced-motion='true'] *::after { transition: none !important; animation: none !important; }
+
+/* Google Books key setting, inside the Book covers card. */
+.google-books-setting { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.google-books-setting .inline-actions span { font-size: 13px; }

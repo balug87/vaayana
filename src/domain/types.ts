@@ -231,11 +231,14 @@ export interface UploadedCover {
   jpegBase64: string;
 }
 export interface ProviderCover { coverId: number; source: 'open-library'; fetchedAt: string; }
+/** A cover approved from Google Books: only the volume ID is kept; the picture loads from Google. */
+export interface GoogleBooksCover { volumeId: string; fetchedAt: string; }
 /** Portable chosen cover only. Jobs, leases and network consent are device-local. */
-export interface CoverState extends Revision { workId: ID; uploaded?: UploadedCover; provider?: ProviderCover; }
+export interface CoverState extends Revision { workId: ID; uploaded?: UploadedCover; provider?: ProviderCover; google?: GoogleBooksCover; }
 export type CoverDescriptor =
   | { kind: 'none'; revision?: string }
   | { kind: 'provider'; coverId: number; revision?: string }
+  | { kind: 'google'; volumeId: string; revision?: string }
   | { kind: 'uploaded'; revision: string; mime: 'image/jpeg'; width: number; height: number; byteLength: number };
 /** Only bibliographic query fields. Never pass a full Book to cover services. */
 export interface CoverLookupTarget {
@@ -244,16 +247,26 @@ export interface CoverLookupTarget {
   queryFingerprint: string; coverRevision: string | null; cover: CoverDescriptor;
 }
 export type CoverFailureCode = 'network' | 'no-match' | 'ambiguous' | 'cancelled' | 'interrupted' | 'storage' | 'invalid-result';
-export interface CoverReviewCandidate {
-  coverId: number;
-  source: 'open-library';
-  providerKey: string;
+/** Fields every cover review option has, whatever its source. */
+interface CoverCandidateBase {
   title: string;
   authors: string[];
   evidence: 'exact-title-author' | 'title-differs' | 'author-differs' | 'author-unverified' | 'identifier-unconfirmed';
-  firstPublishYear?: number;
   publishedDate?: string;
 }
+/** An Open Library option: identified by its numeric cover ID. */
+export interface OpenLibraryCoverCandidate extends CoverCandidateBase {
+  source: 'open-library';
+  coverId: number;
+  providerKey: string;
+  firstPublishYear?: number;
+}
+/** A Google Books option: identified by its volume ID. Only shown for review, never applied automatically. */
+export interface GoogleBooksCoverCandidate extends CoverCandidateBase {
+  source: 'google-books';
+  volumeId: string;
+}
+export type CoverReviewCandidate = OpenLibraryCoverCandidate | GoogleBooksCoverCandidate;
 export interface CoverJob {
   workId: ID;
   queryFingerprint: string;

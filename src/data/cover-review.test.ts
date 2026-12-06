@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CoverLookupResult, CoverReviewCandidate, CoverReviewEntry, EntityTable } from '../domain/types';
+import type { CoverLookupResult, CoverReviewCandidate, CoverReviewEntry, OpenLibraryCoverCandidate, EntityTable } from '../domain/types';
 import { db, readEntities, stamp } from './db';
 import { addBook, deleteBook, getSnapshot, saveSettings, updateBook } from './library';
 import { approveCoverCandidate, beginCoverLookup, completeCoverLookup, getCoverQueueSnapshot, getCoverReviewEntries,
@@ -13,7 +13,7 @@ import { exampleCoverJpeg } from './cover-test-fixtures';
 async function fresh() { db.close(); await db.delete(); await db.open(); }
 beforeEach(fresh);
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-const option = (coverId = 45): CoverReviewCandidate => ({ coverId, source: 'open-library', providerKey: '/works/OL45W',
+const option = (coverId = 45): OpenLibraryCoverCandidate => ({ coverId, source: 'open-library', providerKey: '/works/OL45W',
   title: 'The Invented Review Option', authors: ['Fictional Writer'], evidence: 'title-differs', firstPublishYear: 2001 });
 const identity = (entry: CoverReviewEntry) => ({ attemptId: entry.attemptId, queryFingerprint: entry.queryFingerprint,
   expectedCoverRevision: entry.expectedCoverRevision });
@@ -22,7 +22,7 @@ async function manualClaim(id: string) {
   const current = await target(id);
   return (await beginCoverLookup(id, { queryFingerprint: current.queryFingerprint, manual: true, retry: true }))!;
 }
-async function unresolved(id: string, candidates = [option()]) {
+async function unresolved(id: string, candidates: CoverReviewCandidate[] = [option()]) {
   const claim = await manualClaim(id);
   expect(claim).toBeDefined();
   await completeCoverLookup(id, { attemptId: claim.attemptId, queryFingerprint: claim.target.queryFingerprint,
@@ -80,10 +80,32 @@ describe('device-local cover review', () => {
     expect(await beginCoverLookup(id, { queryFingerprint: current.queryFingerprint })).toBeUndefined();
     const entry = await unresolved(id);
     expect(entry.attemptId).not.toBe(old.attemptId);
-    expect(await approveCoverCandidate(id, { ...identity(entry), coverId: 45 })).toEqual({ applied: true });
+    expect(await approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' })).toEqual({ applied: true });
     expect((await getSnapshot()).books[0].cover).toMatchObject({ kind: 'provider', coverId: 45 });
     expect((await getSnapshot()).settings.autoFetchCovers).toBe(false);
     expect(await getCoverReviewEntries()).toEqual([]);
+  });
+
+  it('approves a Google Books option as a google cover that survives backup, and rejects invalid Google options', async () => {
+    const id = await addBook({ title: 'Saved Google option book', authors: ['Saved Author'] });
+    await permitted();
+    const google: CoverReviewCandidate = { source: 'google-books', volumeId: 'gVolume12345', title: 'Saved Google option book', authors: ['Saved Author'], evidence: 'exact-title-author', publishedDate: '2019' };
+    const entry = await unresolved(id, [option(), google]);
+    expect(entry.candidates.map((row) => row.source)).toEqual(['open-library', 'google-books']);
+    expect(await approveCoverCandidate(id, { ...identity(entry), optionKey: 'google:gVolume12345' })).toEqual({ applied: true });
+    expect((await getSnapshot()).books[0].cover).toMatchObject({ kind: 'google', volumeId: 'gVolume12345' });
+    // The choice travels in backups and comes back on import.
+    const exported = await exportBackup();
+    expect(parseBackup(exported).entities.coverStates[0].google?.volumeId).toBe('gVolume12345');
+    await fresh(); await commitImport((await previewImport(exported)).token);
+    expect((await getSnapshot()).books[0].cover).toMatchObject({ kind: 'google', volumeId: 'gVolume12345' });
+    // Invalid Google options are refused before anything is saved.
+    const other = await addBook({ title: 'Second Google book', authors: ['Saved Author'] });
+    const claim = await manualClaim(other);
+    for (const bad of [{ ...google, volumeId: 'bad id' }, { ...google, coverId: 1 }, { ...google, providerKey: '/works/OL1W' }]) {
+      await expect(completeCoverLookup(other, { attemptId: claim.attemptId, queryFingerprint: claim.target.queryFingerprint,
+        result: { status: 'no-match', candidates: [bad as CoverReviewCandidate] } })).rejects.toThrow();
+    }
   });
 
   it('approves only a retained option locally after lease expiry, queue pause and automatic lookup being off', async () => {
@@ -99,10 +121,10 @@ describe('device-local cover review', () => {
     const revision = (await getSnapshot()).revision;
     vi.stubGlobal('navigator', { onLine: false });
     const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Approval saves a local reference'));
-    expect(await approveCoverCandidate(id, { ...identity(entry), coverId: 999 })).toEqual({ applied: false });
+    expect(await approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:999' })).toEqual({ applied: false });
     const results = await Promise.all([
-      approveCoverCandidate(id, { ...identity(entry), coverId: 45 }),
-      approveCoverCandidate(id, { ...identity(entry), coverId: 45 }),
+      approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' }),
+      approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' }),
     ]);
     expect(results.filter((row) => row.applied)).toHaveLength(1);
     expect((await getSnapshot()).revision).toBe(revision + 1);
@@ -124,15 +146,15 @@ describe('device-local cover review', () => {
     expect((await getSnapshot()).revision).toBe(revision);
     expect(await getCoverReviewEntries()).toEqual([]);
     expect((await getCoverReviewEntries({ includeSkipped: true }))[0]).toMatchObject({ decision: 'skipped', candidates: [option()] });
-    expect(await approveCoverCandidate(id, { ...identity(entry), coverId: 45 })).toEqual({ applied: false });
+    expect(await approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' })).toEqual({ applied: false });
     db.close(); await db.open(); await saveSettings({ autoFetchCovers: true });
     expect(await getCoverReviewEntries()).toEqual([]);
     expect(await beginCoverLookup(id, { queryFingerprint: entry.queryFingerprint, retry: true })).toBeUndefined();
     const replacement = await unresolved(id, [option(46)]);
     expect(replacement.decision).toBe('pending');
     expect(replacement.attemptId).not.toBe(entry.attemptId);
-    expect(await approveCoverCandidate(id, { ...identity(entry), coverId: 45 })).toEqual({ applied: false });
-    expect(await approveCoverCandidate(id, { ...identity(replacement), coverId: 46 })).toEqual({ applied: true });
+    expect(await approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' })).toEqual({ applied: false });
+    expect(await approveCoverCandidate(id, { ...identity(replacement), optionKey: 'ol:46' })).toEqual({ applied: true });
   });
 
   it('drops stale cached options but leaves edited existing books findable, and skips against the current saved identity', async () => {
@@ -140,7 +162,7 @@ describe('device-local cover review', () => {
     const old = await unresolved(id);
     await updateBook(id, { title: 'A new saved title' });
     expect(await skipCoverReview(id, identity(old))).toEqual({ applied: false });
-    expect(await approveCoverCandidate(id, { ...identity(old), coverId: 45 })).toEqual({ applied: false });
+    expect(await approveCoverCandidate(id, { ...identity(old), optionKey: 'ol:45' })).toEqual({ applied: false });
     const [current] = await getCoverReviewEntries();
     expect(current).toMatchObject({ target: { workId: id, title: 'A new saved title' }, attemptId: old.attemptId, candidates: [] });
     expect(current.queryFingerprint).not.toBe(old.queryFingerprint);
@@ -153,7 +175,7 @@ describe('device-local cover review', () => {
     await saveSettings({ autoFetchCovers: true }); db.close(); await db.open();
     expect(await beginCoverLookup(id, { queryFingerprint: current.queryFingerprint })).toBeUndefined();
     expect(await beginCoverLookup(id, { queryFingerprint: current.queryFingerprint, retry: true })).toBeUndefined();
-    expect(await approveCoverCandidate(id, { ...identity(current), coverId: 45 })).toEqual({ applied: false });
+    expect(await approveCoverCandidate(id, { ...identity(current), optionKey: 'ol:45' })).toEqual({ applied: false });
     expect((await getCoverReviewEntries({ includeSkipped: true }))[0].candidates).toEqual([]);
   });
 
@@ -161,7 +183,7 @@ describe('device-local cover review', () => {
     const id = await addBook({ title: 'Saved attempt race' }); await permitted();
     const old = await unresolved(id), replacement = await manualClaim(id);
     expect(await getCoverReviewEntries({ includeSkipped: true })).toEqual([]);
-    expect(await approveCoverCandidate(id, { ...identity(old), coverId: 45 })).toEqual({ applied: false });
+    expect(await approveCoverCandidate(id, { ...identity(old), optionKey: 'ol:45' })).toEqual({ applied: false });
     expect(await skipCoverReview(id, identity(old))).toEqual({ applied: false });
     expect(await completeCoverLookup(id, { attemptId: old.attemptId, queryFingerprint: old.queryFingerprint,
       result: { status: 'no-match', candidates: [option(99)] } })).toEqual({ applied: false });
@@ -214,7 +236,7 @@ describe('device-local cover review', () => {
       if (change === 'master-off') await saveSettings({ onlineAccess: false });
       if (change === 'covers-off') await saveSettings({ loadCovers: false });
       const revision = (await getSnapshot()).revision;
-      expect(await approveCoverCandidate(id, { ...identity(entry), coverId: 45 })).toEqual({ applied: false });
+      expect(await approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' })).toEqual({ applied: false });
       expect((await getSnapshot()).revision).toBe(revision);
       expect((await db.entity('coverStates').where('workId').equals(id).first())?.provider).toBeUndefined();
       if (change === 'upload') expect(await getCoverReviewEntries({ includeSkipped: true })).toEqual([]);
@@ -233,10 +255,10 @@ describe('device-local cover review', () => {
     expect(entry.target.cover).toEqual({ kind: 'provider', coverId: 40 });
     await updateBook(id, { coverId: 41 });
     expect((await getCoverReviewEntries())[0].candidates).toEqual([]);
-    expect(await approveCoverCandidate(id, { ...identity(entry), coverId: 45 })).toEqual({ applied: false });
+    expect(await approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' })).toEqual({ applied: false });
     expect((await getSnapshot()).books[0].cover).toEqual({ kind: 'provider', coverId: 41 });
     const corrected = await unresolved(id);
-    expect(await approveCoverCandidate(id, { ...identity(corrected), coverId: 45 })).toEqual({ applied: true });
+    expect(await approveCoverCandidate(id, { ...identity(corrected), optionKey: 'ol:45' })).toEqual({ applied: true });
     expect((await getSnapshot()).books[0].cover).toMatchObject({ kind: 'provider', coverId: 45 });
   });
 
@@ -246,7 +268,7 @@ describe('device-local cover review', () => {
     await saveSettings({ onlineAccess: false, loadCovers: false });
     const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No remote access'));
     expect((await getCoverReviewEntries())[0].candidates).toEqual([option()]);
-    expect(await approveCoverCandidate(id, { ...identity(entry), coverId: 45 })).toEqual({ applied: false });
+    expect(await approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' })).toEqual({ applied: false });
     expect(await manualClaim(id)).toBeUndefined();
     expect(await skipCoverReview(id, identity(entry))).toEqual({ applied: true });
     expect(fetch).not.toHaveBeenCalled();
@@ -256,7 +278,7 @@ describe('device-local cover review', () => {
     const id = await addBook({ title: 'Saved quota race' }); await permitted();
     const entry = await unresolved(id), revision = (await getSnapshot()).revision;
     const spy = vi.spyOn(db.table('coverJobs'), 'put').mockRejectedValueOnce(new DOMException('Storage quota', 'QuotaExceededError'));
-    await expect(approveCoverCandidate(id, { ...identity(entry), coverId: 45 })).rejects.toThrow('Storage quota');
+    await expect(approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' })).rejects.toThrow('Storage quota');
     spy.mockRestore();
     expect((await getSnapshot()).revision).toBe(revision);
     expect(await db.entity('coverStates').count()).toBe(0);
@@ -268,7 +290,7 @@ describe('strict operational cover-review validation', () => {
   it('accepts all declared bounds and evidence labels without storing arbitrary provider metadata', async () => {
     const id = await addBook({ title: 'Saved bounded candidates' }); await permitted();
     const evidence = ['exact-title-author', 'title-differs', 'author-differs', 'author-unverified', 'identifier-unconfirmed'] as const;
-    const candidates = Array.from({ length: 12 }, (_, index): CoverReviewCandidate => ({
+    const candidates = Array.from({ length: 12 }, (_, index): OpenLibraryCoverCandidate => ({
       ...option(index ? index : 1_000_000_000), providerKey: `/books/OL${index}M`, title: 't'.repeat(1000),
       authors: Array.from({ length: 20 }, () => 'a'.repeat(500)), evidence: evidence[index % evidence.length],
       firstPublishYear: index % 2 ? 1 : 9999, publishedDate: 'd'.repeat(100),
@@ -335,7 +357,7 @@ describe('strict operational cover-review validation', () => {
     expect(new TextEncoder().encode(serializePortableBackup(meta!.libraryId, entities).text).byteLength).toBe(BACKUP_LIMITS.bytes - 100);
     await db.entity('notes').bulkAdd(entities.notes);
     const revision = (await getSnapshot()).revision;
-    await expect(approveCoverCandidate(id, { ...identity(entry), coverId: 45 })).rejects.toThrow('20 MiB');
+    await expect(approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' })).rejects.toThrow('20 MiB');
     expect((await getSnapshot()).revision).toBe(revision);
     expect(await db.entity('coverStates').count()).toBe(0);
     expect((await getCoverReviewEntries())[0]).toEqual(entry);

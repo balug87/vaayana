@@ -6,6 +6,7 @@ import { fetchCoverReviewOptions } from './cover-review';
 import { findCoverOptions } from './covers';
 import { setNetworkPreferences } from './network';
 import { MetadataClient, metadataClient } from './books';
+import { candidateKey } from '../domain/cover-options';
 vi.mock('./covers', async original => ({ ...await original<typeof import('./covers')>(), findCoverOptions: vi.fn() }));
 const option = { coverId: 99, source: 'open-library' as const, providerKey: '/works/OL99W', title: 'Invented review book', authors: ['Example Writer'], evidence: 'exact-title-author' as const };
 beforeEach(async () => {
@@ -52,16 +53,16 @@ describe('explicit cover option lookup through real saved-state guards', () => {
       // Three calls so far: exact search and free-text fallback (automatic), then one exact search (review).
       expect(fetcher).toHaveBeenCalledTimes(3);
       const first = (await repository.getCoverReviewEntries())[0];
-      expect(first.candidates.map(candidate => candidate.coverId)).toEqual([99, 100]);
+      expect(first.candidates.map(candidateKey)).toEqual(['ol:99', 'ol:100']);
       expect(first.decision).toBe('pending'); expect((await repository.getSnapshot()).books[0]).toEqual(before);
       expect(await repository.skipCoverReview(workId, { attemptId: first.attemptId, queryFingerprint: first.queryFingerprint, expectedCoverRevision: first.expectedCoverRevision })).toEqual({ applied: true });
       // Reusing a prior entry must still query the current saved identity, not reuse its cached options.
       expect(await fetchCoverReviewOptions(oldEntry, new AbortController().signal)).toEqual({ applied: true });
       expect(fetcher).toHaveBeenCalledTimes(4);
       const fresh = (await repository.getCoverReviewEntries())[0];
-      expect(fresh.candidates.map(candidate => candidate.coverId)).toEqual([101]);
+      expect(fresh.candidates.map(candidateKey)).toEqual(['ol:101']);
       expect(fresh.decision).toBe('pending'); expect(fresh.attemptId).not.toBe(first.attemptId);
-      expect(await repository.approveCoverCandidate(workId, { attemptId: fresh.attemptId, queryFingerprint: fresh.queryFingerprint, expectedCoverRevision: fresh.expectedCoverRevision, coverId: 101 })).toEqual({ applied: true });
+      expect(await repository.approveCoverCandidate(workId, { attemptId: fresh.attemptId, queryFingerprint: fresh.queryFingerprint, expectedCoverRevision: fresh.expectedCoverRevision, optionKey: 'ol:101' })).toEqual({ applied: true });
       const after = (await repository.getSnapshot()).books[0];
       expect(after.cover).toMatchObject({ kind: 'provider', coverId: 101 });
       expect([after.title, after.authors, after.notes, after.personalRating]).toEqual([before.title, before.authors, before.notes, before.personalRating]);

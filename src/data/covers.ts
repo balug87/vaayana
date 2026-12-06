@@ -4,6 +4,7 @@ import { COVER_LIMITS, base64ToCoverBytes, bytesToBase64, validateCoverJpeg } fr
 import { serializePortableBackup } from './portable-backup';
 import { assert, textValue } from './validation';
 import { COVER_MATCHER_VERSION } from '../services/covers';
+import { GOOGLE_VOLUME_ID, candidateKey } from '../domain/cover-options';
 export { COVER_LIMITS } from './cover-validation';
 
 const jobs = () => db.table<CoverJob, string>('coverJobs');
@@ -31,30 +32,39 @@ function validateReviewMetadata(result: Extract<CoverLookupResult, { status: 'no
   }
   if (result.candidates !== undefined) {
     assert(Array.isArray(result.candidates) && result.candidates.length <= 12, 'A cover review may contain at most 12 candidates.');
-    const ids = new Set<number>();
+    const ids = new Set<string>();
     metadata.candidates = [];
     for (const candidate of result.candidates) {
       assert(candidate !== null && typeof candidate === 'object' && !Array.isArray(candidate) &&
         [Object.prototype, null].includes(Object.getPrototypeOf(candidate)), 'Invalid cover review candidate.');
-      const required = ['coverId', 'source', 'providerKey', 'title', 'authors', 'evidence'];
-      const optional = ['firstPublishYear', 'publishedDate'];
+      // Each source has its own exact set of fields.
+      const google = candidate.source === 'google-books';
+      assert(google || candidate.source === 'open-library', 'Invalid cover review source.');
+      const required = google ? ['volumeId', 'source', 'title', 'authors', 'evidence'] : ['coverId', 'source', 'providerKey', 'title', 'authors', 'evidence'];
+      const optional = google ? ['publishedDate'] : ['firstPublishYear', 'publishedDate'];
       assert(required.every((key) => Object.hasOwn(candidate, key)) &&
         Object.keys(candidate).every((key) => required.includes(key) || optional.includes(key)), 'Invalid cover review candidate fields.');
-      assert(Number.isSafeInteger(candidate.coverId) && candidate.coverId > 0 && candidate.coverId <= 1_000_000_000 &&
-        !ids.has(candidate.coverId), 'Invalid or repeated cover review ID.');
-      ids.add(candidate.coverId);
-      assert(candidate.source === 'open-library', 'Invalid cover review source.');
-      textValue(candidate.providerKey, 'cover review provider key', 100);
-      assert(/^\/(?:works\/OL\d+W|books\/OL\d+M)$/.test(candidate.providerKey), 'Invalid cover review provider key.');
+      if (candidate.source === 'google-books') {
+        // Google Books: a volume ID only; the picture address is built from it.
+        assert(typeof candidate.volumeId === 'string' && GOOGLE_VOLUME_ID.test(candidate.volumeId), 'Invalid Google Books volume ID.');
+      } else {
+        assert(Number.isSafeInteger(candidate.coverId) && candidate.coverId > 0 && candidate.coverId <= 1_000_000_000, 'Invalid cover review ID.');
+        textValue(candidate.providerKey, 'cover review provider key', 100);
+        assert(/^\/(?:works\/OL\d+W|books\/OL\d+M)$/.test(candidate.providerKey), 'Invalid cover review provider key.');
+      }
+      // No option twice, across both sources.
+      assert(!ids.has(candidateKey(candidate)), 'Repeated cover review option.');
+      ids.add(candidateKey(candidate));
       textValue(candidate.title, 'cover review title', 1000);
       assert(candidate.title.trim().length > 0, 'Invalid cover review title.');
       assert(Array.isArray(candidate.authors) && candidate.authors.length <= 20, 'Invalid cover review authors.');
       for (const author of candidate.authors) textValue(author, 'cover review author', 500);
       assert(['exact-title-author', 'title-differs', 'author-differs', 'author-unverified', 'identifier-unconfirmed'].includes(candidate.evidence), 'Invalid cover review evidence.');
-      if (candidate.firstPublishYear !== undefined) assert(Number.isSafeInteger(candidate.firstPublishYear) &&
+      if (candidate.source === 'open-library' && candidate.firstPublishYear !== undefined) assert(Number.isSafeInteger(candidate.firstPublishYear) &&
         candidate.firstPublishYear >= 1 && candidate.firstPublishYear <= 9999, 'Invalid cover review year.');
       if (candidate.publishedDate !== undefined) {
-        assert(candidate.providerKey.startsWith('/books/'), 'Only an edition can have a cover review publication date.');
+        // Open Library dates belong to an edition; Google Books volumes are editions.
+        assert(candidate.source === 'google-books' || candidate.providerKey.startsWith('/books/'), 'Only an edition can have a cover review publication date.');
         textValue(candidate.publishedDate, 'cover review publication date', 100);
       }
       metadata.candidates.push({ ...candidate, authors: [...candidate.authors] });
@@ -67,6 +77,7 @@ export function describeCover(state?: CoverState, bibliographicCoverId?: number)
     const { mime, width, height, byteLength } = state.uploaded;
     return { kind: 'uploaded', revision: state.revision, mime, width, height, byteLength };
   }
+  if (state?.google) return { kind: 'google', volumeId: state.google.volumeId, revision: state.revision };
   const coverId = state?.provider?.coverId ?? bibliographicCoverId;
   return coverId ? { kind: 'provider', coverId, ...(state ? { revision: state.revision } : {}) } :
     { kind: 'none', ...(state ? { revision: state.revision } : {}) };
@@ -143,7 +154,7 @@ export async function skipCoverReview(workId: ID, input: CoverReviewIdentity): P
     return { applied: true };
   });
 }
-export async function approveCoverCandidate(workId: ID, input: CoverReviewIdentity & { coverId: number }): Promise<{ applied: boolean }> {
+export async function approveCoverCandidate(workId: ID, input: CoverReviewIdentity & { optionKey: string }): Promise<{ applied: boolean }> {
   return db.transaction('rw', db.tables, async () => {
     const job = await jobs().get(workId), current = await target(workId), settings = await preferences();
     if (!job || !current || job.status !== 'no-match' || !reviewable(job, current) ||
@@ -152,11 +163,14 @@ export async function approveCoverCandidate(workId: ID, input: CoverReviewIdenti
       job.expectedCoverRevision !== input.expectedCoverRevision || !sameCover(job, current) ||
       !settings.onlineAccess || !settings.loadCovers) return { applied: false };
     const candidate = validateReviewMetadata({ status: 'no-match', candidates: job.candidates ?? [] }).candidates!
-      .find((row) => row.coverId === input.coverId);
+      .find((row) => candidateKey(row) === input.optionKey);
     if (!candidate) return { applied: false };
     const previous = await db.entity('coverStates').where('workId').equals(workId).first();
-    await putPortableCover(stamp({ workId, provider: { coverId: candidate.coverId, source: candidate.source,
-      fetchedAt: new Date().toISOString() } }, previous));
+    const fetchedAt = new Date().toISOString();
+    // Google: keep any Open Library cover underneath. Open Library: replaces any earlier Google choice.
+    await putPortableCover(stamp(candidate.source === 'google-books'
+      ? { workId, ...(previous?.provider ? { provider: previous.provider } : {}), google: { volumeId: candidate.volumeId, fetchedAt } }
+      : { workId, provider: { coverId: candidate.coverId, source: candidate.source, fetchedAt } }, previous));
     const meta = await getMeta();
     await db.meta.put({ ...meta, revision: meta.revision + 1 });
     await jobs().put({ ...job, status: 'found', reviewDecision: 'approved' });
@@ -194,7 +208,7 @@ export async function saveUploadedCover(workId: ID, input: { jpeg: Blob }, optio
     assert(await db.entity('works').get(workId), 'This book no longer exists.');
     const previous = await db.entity('coverStates').where('workId').equals(workId).first();
     assert(options.expectedCoverRevision === coverRevision(previous), 'The cover changed while preparing the photo. Review it and try again.');
-    await putPortableCover(stamp({ workId, ...(previous?.provider ? { provider: previous.provider } : {}), uploaded }, previous));
+    await putPortableCover(stamp({ workId, ...(previous?.provider ? { provider: previous.provider } : {}), ...(previous?.google ? { google: previous.google } : {}), uploaded }, previous));
     await cancelJob(workId);
   });
 }
@@ -205,7 +219,7 @@ export async function revertUploadedCover(workId: ID, options: { expectedCoverRe
     if (options.expectedCoverRevision !== undefined) assert(options.expectedCoverRevision === coverRevision(previous), 'The cover changed. Review it before removing the photo.');
     if (!previous?.uploaded) return;
     // Preserve the record/revision after removal so older backups cannot reinstate bytes.
-    await putPortableCover(stamp({ workId, ...(previous.provider ? { provider: previous.provider } : {}) }, previous));
+    await putPortableCover(stamp({ workId, ...(previous.provider ? { provider: previous.provider } : {}), ...(previous.google ? { google: previous.google } : {}) }, previous));
     await cancelJob(workId);
   });
 }
@@ -226,7 +240,7 @@ export async function beginCoverLookup(workId: ID, options: { queryFingerprint: 
     if ((await jobs().where('status').equals('running').toArray()).some((job) => job.leaseUntil > Date.now())) return;
     if (previous?.reviewDecision === 'skipped' && !options.manual) return;
     if (previous && previous.queryFingerprint === current.queryFingerprint && !options.retry) return;
-    if (current.cover.kind === 'provider' && !options.manual) return;
+    if ((current.cover.kind === 'provider' || current.cover.kind === 'google') && !options.manual) return;
     const attemptId = newId();
     await jobs().put({ workId, queryFingerprint: current.queryFingerprint, attemptId, generation: queue.generation,
       expectedCoverRevision: current.coverRevision, expectedProviderCoverId: providerCoverId(current), manual: Boolean(options.manual), status: 'running',

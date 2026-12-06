@@ -28,6 +28,8 @@ interface ObservedRequest {
   startedAt: number;
 }
 
+// A 4x6 grey picture for Google covers (the app treats a 1-pixel picture as "no picture").
+const generatedGoogleCover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAAGCAIAAABrW6giAAAADklEQVR4nGNoQAIMlHIAfJkkAYJY1OYAAAAASUVORK5CYII=', 'base64');
 const generatedPixel = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
   'base64',
@@ -41,13 +43,16 @@ export async function mockReviewNetwork(
   context: BrowserContext,
   baseURL: string,
   respond: ReviewReply[] | ((url: URL, index: number) => ReviewReply),
-  options: { holdImages?: boolean; missingImages?: number[] } = {},
+  options: { holdImages?: boolean; missingImages?: number[]; googleItems?: unknown[] } = {},
 ) {
   const origin = new URL(baseURL).origin;
   const searches: ObservedRequest[] = [];
   // Free-text fallback searches, kept apart so the numbered replies still line up.
   const fallbacks: ObservedRequest[] = [];
   const images: ObservedRequest[] = [];
+  // Google Books searches and pictures (only when the test gives googleItems).
+  const googleSearches: ObservedRequest[] = [];
+  const googleImages: ObservedRequest[] = [];
   const unexpected: string[] = [];
   const failed: string[] = [];
   const held = new Map<string, { promise: Promise<void>; resolve(): void }>();
@@ -104,6 +109,14 @@ export async function mockReviewNetwork(
       return route.abort();
     }
 
+    if (options.googleItems && url.origin === 'https://www.googleapis.com' && url.pathname === '/books/v1/volumes') {
+      googleSearches.push(observed);
+      return route.fulfill({ json: { items: options.googleItems }, headers: { 'access-control-allow-origin': '*' } }).catch(() => {});
+    }
+    if (options.googleItems && url.origin === 'https://books.google.com' && url.pathname === '/books/content') {
+      googleImages.push(observed);
+      return route.fulfill({ contentType: 'image/png', body: generatedGoogleCover }).catch(() => {});
+    }
     if (url.origin === 'https://covers.openlibrary.org') {
       const match = url.pathname.match(/^\/b\/id\/([1-9]\d*)-[SML]\.jpg$/);
       if (!match || Number(match[1]) > 1_000_000_000) {
@@ -151,7 +164,7 @@ export async function mockReviewNetwork(
   });
 
   return {
-    searches, images, unexpected, failed, release, releaseAll,
+    searches, images, googleSearches, googleImages, unexpected, failed, release, releaseAll,
     heldLabels: () => [...held.keys()],
     maximumActiveSearches: () => maximumActiveSearches,
   };
