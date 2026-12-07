@@ -507,6 +507,10 @@ progress { width: 100%; height: 4px; accent-color: var(--accent); }
 .catalog-source-note p { color: var(--muted); white-space: pre-wrap; }
 
 .cover-photo-controls { border-top: 0; padding-top: 0; margin-bottom: 8px; }
+/* Found covers in the book dialog: small option cards under the cover buttons. */
+.cover-search-results { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 12px; }
+.cover-search-results .cover-review-candidates { width: 100%; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
+.cover-search-results .secondary-button { width: 100%; justify-content: center; }
 
 /* ---------- Reading ---------- */
 .reading-stats { display: flex; gap: 40px; padding: 16px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
