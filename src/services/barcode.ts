@@ -21,10 +21,13 @@ export async function canScanBarcodes(): Promise<boolean> {
   catch { return false; }
 }
 
-/** The ISBN-13 in a scanned barcode, or undefined. Book barcodes are EAN-13 starting 978 or 979. */
+/**
+ * The ISBN-13 in a scanned barcode, or undefined. Book barcodes are EAN-13 starting 978 or 979.
+ * 9790 is an ISMN (printed music), not a book.
+ */
 export function isbnFromBarcode(raw: string): string | undefined {
   const value = raw.replace(/\s+/g, '');
-  if (!/^97[89]\d{10}$/.test(value)) return undefined;
+  if (!/^97[89]\d{10}$/.test(value) || value.startsWith('9790')) return undefined;
   const query = parseCoverQuery(value);
   return query?.kind === 'isbn' ? query.isbn : undefined;
 }

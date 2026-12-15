@@ -127,9 +127,10 @@ test('scanning a barcode fills in the ISBN and searches covers', async ({ page, 
   await fakeScanner(page, isbn);
   const { network } = await prepare(page, context, baseURL!);
   try {
-    await region(page).getByRole('button', { name: 'Scan barcode', exact: true }).click();
+    // Each book's scan button names its book, so a screen reader's button list tells them apart.
+    await region(page).getByRole('button', { name: `Scan the barcode of ${title}`, exact: true }).click();
     await expect(region(page)).toContainText(`Results for ISBN ${isbn}.`);
-    await expect(region(page).getByRole('searchbox', { name: `Search covers for ${title}` })).toHaveValue(isbn);
+    await expect(region(page).getByRole('searchbox', { name: `Cover search for ${title}` })).toHaveValue(isbn);
     await expect(region(page).getByRole('article', { name: `Cover option 1 for ${title}` })).toContainText('ISBN matches this edition');
     await expect(region(page).getByRole('group', { name: `Scan the barcode of ${title}` })).toHaveCount(0);
     expectReviewPrivacy(network);
@@ -140,8 +141,8 @@ test('without a barcode reader there is no scan button, and typing the ISBN stil
   await page.addInitScript(() => { delete (window as { BarcodeDetector?: unknown }).BarcodeDetector; });
   const { network } = await prepare(page, context, baseURL!);
   try {
-    await expect(region(page).getByRole('searchbox', { name: `Search covers for ${title}` })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Scan barcode', exact: true })).toHaveCount(0);
+    await expect(region(page).getByRole('searchbox', { name: `Cover search for ${title}` })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Scan/ })).toHaveCount(0);
     expectReviewPrivacy(network);
   } finally { network.releaseAll(); }
 });

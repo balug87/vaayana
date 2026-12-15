@@ -9,6 +9,7 @@ describe('ISBN barcodes', () => {
     expect(isbnFromBarcode('9780306406158')).toBeUndefined(); // Bad check digit.
     expect(isbnFromBarcode('4006381333931')).toBeUndefined(); // A product barcode, not a book.
     expect(isbnFromBarcode('0306406152')).toBeUndefined();
+    expect(isbnFromBarcode('9790060115615')).toBeUndefined(); // An ISMN (printed music) with a valid check digit.
   });
   it('can scan only with BarcodeDetector, EAN-13 support and a camera', async () => {
     const camera = { mediaDevices: { getUserMedia: vi.fn() } };
