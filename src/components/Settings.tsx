@@ -10,9 +10,13 @@ import { ImportReview } from './ImportReview';
 import type { useOffline } from '../hooks/useOffline';
 import { BookCoverSettings } from './BookCoverSettings';
 import { setNetworkPreferences } from '../services/network';
+import { normalizeCoverPhoto } from '../services/cover-photo';
+
+/** Embedded EPUB covers get the same small, metadata-free JPEG treatment as uploaded photos. */
+const prepareCover = async (image: Blob) => (await normalizeCoverPhoto(new File([image], 'cover'))).blob;
 
 /** The visible button text is also the input's accessible name (WCAG 2.5.3, Label in Name). */
-const LIBRARY_IMPORT_LABEL = 'Import from Goodreads';
+const LIBRARY_IMPORT_LABEL = 'Import from Goodreads or EPUB';
 type InstallPrompt = Event & { prompt(): Promise<void>; userChoice: Promise<{ outcome: string }> };
 export default function Settings({ snapshot, offline, notify, onSelectBook, onReviewCovers }: { snapshot: LibrarySnapshot; offline: ReturnType<typeof useOffline>; notify: (text: string) => void; onSelectBook?: (id: string) => void; onReviewCovers?: () => void }) {
   const [error, setError] = useState('');
@@ -77,7 +81,7 @@ export default function Settings({ snapshot, offline, notify, onSelectBook, onRe
   }
   async function stageLibraryImport(files: repository.LibraryInputFile[]) {
     clearImport();
-    const next = await repository.previewLibraryImport(files);
+    const next = await repository.previewLibraryImport(files, { prepareCover });
     setImportFiles(files); setPreview(next);
   }
   async function exportFile() {

@@ -6,6 +6,7 @@ import { ENTITY_TABLES, newId, stamp } from './db';
 import { assert, EXTERNAL_IDENTIFIER_PATTERNS, isBookFormat, normalizeIsbn, STATUSES, validDate, validateMetadata } from './validation';
 import { CURRENT_BACKUP_SCHEMA } from './backup-validation';
 import { stableId } from './stable-id';
+import { COVER_LIMITS } from './cover-validation';
 
 export const LIBRARY_IMPORT_LIMITS = { books: 20_000, files: 50, matchesListed: 200 } as const;
 
@@ -226,6 +227,8 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
   const tagsByName = new Map<string, ID>();
   for (const tag of local.tags) if (!tag.archived) for (const name of [tag.normalizedName, ...tag.aliases]) tagsByName.set(fold(name).trim(), tag.id);
   const redirects = new Map(local.tagRedirects.map((row) => [row.fromTagId, row.toTagId]));
+  // Embedded covers share the portable photo budget with photos you uploaded.
+  let photoBytes = local.coverStates.reduce((total, row) => total + (row.uploaded?.byteLength ?? 0), 0), coversOverBudget = 0;
 
   const identifiersOf = (book: ExternalBook): [IdentifierScheme, string][] => [
     ...(book.isbns ?? []).map((value) => ['isbn', value] as [IdentifierScheme, string]),
@@ -305,7 +308,10 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
     }
     if (book.rating && !state.hasRating) { add('personalRatings', { ...stamp({ workId: state.workId, value: book.rating }), id: await stableId('library-rating-v1', state.workId) }); state.hasRating = true; }
     if (book.notes && !state.hasNotes) { add('notes', { ...stamp({ workId: state.workId, text: book.notes }), id: await stableId('library-note-v1', state.workId) }); state.hasNotes = true; }
-    if (book.cover && !state.hasCover) { add('coverStates', stamp({ workId: state.workId, uploaded: book.cover })); state.hasCover = true; }
+    if (book.cover && !state.hasCover) {
+      if (photoBytes + book.cover.byteLength > COVER_LIMITS.totalPhotoBytes) coversOverBudget++;
+      else { add('coverStates', stamp({ workId: state.workId, uploaded: book.cover })); state.hasCover = true; photoBytes += book.cover.byteLength; }
+    }
     for (const shelf of book.shelves ?? []) {
       const tagId = await tagFor(shelf, !conflictId);
       if (!tagId || state.tagIds.has(tagId)) continue;
@@ -390,6 +396,7 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
   }
   for (const outcome of outcomes) if (outcome === 'added' || outcome === 'updated' || outcome === 'unchanged') preview.counts[outcome]++;
   if (keptRemoved) preview.warnings.push(`${keptRemoved} ${keptRemoved === 1 ? 'record you removed' : 'records you removed'} after an earlier import (such as a format, rating or note) will stay removed.`);
+  if (coversOverBudget) preview.warnings.push(`${coversOverBudget} embedded ${coversOverBudget === 1 ? 'cover was' : 'covers were'} left out because stored cover photos would pass the 8 MiB limit.`);
   const merged = outcomes.filter((outcome) => outcome === 'merged-new').length;
   if (merged) preview.warnings.push(`${merged} ${merged === 1 ? 'entry describes' : 'entries describe'} a book that appears more than once in these files and will be combined into one book.`);
   return { preview, puts, document };

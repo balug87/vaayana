@@ -5,10 +5,10 @@ import { assert } from './validation';
 import { ACCEPTED_IMPORT_FORMATS, prepareCatalog, type PreparedCatalog } from './catalog';
 import { serializePortableBackup } from './portable-backup';
 import { stageLibraryImport } from './library-import';
-import { readLibraryFiles, type LibraryInputFile } from './importers';
+import { readLibraryFiles, type LibraryInputFile, type ReadLibraryOptions } from './importers';
 export { BACKUP_LIMITS } from './backup-validation';
 export { CATALOG_LIMITS, ACCEPTED_IMPORT_FORMATS } from './catalog';
-export { ACCEPTED_LIBRARY_FILES, LIBRARY_FILE_ACCEPT, LIBRARY_FILE_LIMIT_BYTES, type LibraryInputFile } from './importers';
+export { ACCEPTED_LIBRARY_FILES, LIBRARY_FILE_ACCEPT, LIBRARY_FILE_LIMIT_BYTES, type LibraryInputFile, type ReadLibraryOptions } from './importers';
 
 type Row = EntityMap[EntityTable];
 type Put = { table: EntityTable; row: Row; conflictId?: string; restoreAncestors?: string[]; pairDecision?: { workId: string; tagId: string } };
@@ -286,8 +286,8 @@ function remember(staged: Staged): ImportPreview {
   return structuredClone(staged.preview);
 }
 /** Goodreads and other reading-library exports. Nothing is written until commitImport. */
-export async function previewLibraryImport(files: LibraryInputFile[]): Promise<ImportPreview> {
-  const parsed = await readLibraryFiles(files);
+export async function previewLibraryImport(files: LibraryInputFile[], options: ReadLibraryOptions = {}): Promise<ImportPreview> {
+  const parsed = await readLibraryFiles(files, options);
   // One consistent read. Staging hashes IDs asynchronously, which would end an IndexedDB transaction,
   // so it runs on the snapshot; commitImport rejects the preview if the library changed meanwhile.
   const { meta, local } = await db.transaction('r', db.tables, async () => ({ meta: await db.meta.get('library'), local: await readEntities() }));
