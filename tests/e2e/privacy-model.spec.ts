@@ -18,7 +18,8 @@ test('online and cover controls stop fresh provider and cover requests after rel
   await navigate(page, 'Discover');
   await page.getByLabel('Interests', { exact: true }).fill('Astronomy');
   await page.getByRole('button', { name: 'Find books', exact: true }).click();
-  await expect(page.getByText(/Online lookup is off/)).toBeVisible();
+  // Only the Discover note: the provider error ("Online lookup is off or unavailable") can render too.
+  await expect(page.getByText(/Online lookup is off\. Turn it on/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Find books', exact: true })).toBeEnabled();
   await navigate(page, 'Library');
   await page.getByRole('button', { name: 'Open Private Notes Never Leave', exact: true }).click();
