@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
 import type { BackupDocument } from '../../src/domain/types';
 
 export async function navigate(page: Page, name: string) {
@@ -74,4 +74,23 @@ export async function addGoal(page: Page, metric: 'books' | 'pages' | 'minutes',
 
 export function goalCard(page: Page, metric: string) {
   return page.getByRole('article').filter({ has: page.getByRole('heading', { name: metric, exact: true }) });
+}
+
+// SEMANTIC_MODEL.revision. Not imported: semantic-info needs Vite's import.meta.env, which tests do not have.
+const MODEL_REVISION = '751bff37182d3f1213fa05d7196b954e230abad9';
+
+/** Records Hugging Face model file paths (from the page and its workers) so a test can require the pinned revision. */
+export function watchModelRequests(context: BrowserContext) {
+  const paths: string[] = [];
+  context.on('request', request => {
+    const url = new URL(request.url());
+    if (url.hostname === 'huggingface.co' && url.pathname.includes('/resolve/')) paths.push(url.pathname);
+  });
+  return paths;
+}
+
+/** Every model request must name the pinned commit: a "main" request misses the offline cache and can change files. */
+export function expectPinnedModelRequests(paths: string[]) {
+  expect(paths.length).toBeGreaterThan(0);
+  expect(paths.filter(path => !path.includes(`/resolve/${MODEL_REVISION}/`))).toEqual([]);
 }

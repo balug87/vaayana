@@ -10,6 +10,7 @@ Verified 10 November 2026 against the primary files below and installed package 
 | Upstream `sentence-transformers/all-MiniLM-L6-v2` | Identified upstream by conversion README | Upstream model README declares `license: apache-2.0`, language English. |
 | Transformers.js | `@huggingface/transformers@4.3.2` | Published versioned LICENSE is Apache-2.0, unchanged from the retained copy. Runtime checks this exact wrapper version. |
 | ONNX Runtime Web | `1.31.0-dev.20260914-8d85527a0` | Exact upstream revision LICENSE is MIT, unchanged from the retained copy; published package metadata agrees. |
+| `onnxruntime-common` | `1.30.0` (hoisted copy; `onnxruntime-web` has its own nested `1.31.0-dev.20260911-2a43ec07e`) | Package metadata declares MIT; the package ships no LICENSE file and is part of the ONNX Runtime project covered by the retained MIT copy. Transformers.js 4.3.2 imports its `Tensor` class without declaring the dependency, so the bundled copy depends on npm's hoisting. |
 | `@huggingface/tokenizers` | `0.2.0` | Published package LICENSE is Apache-2.0, the same text as the retained copy. New in Transformers.js 4 and bundled into the model worker for tokenization. |
 | `@huggingface/jinja` | Installed `0.5.11`, lockfile records exact resolution | Published package LICENSE is MIT. Retained because the wrapper bundle can include tokenizer/chat-template support even though this app has no chatbot. |
 

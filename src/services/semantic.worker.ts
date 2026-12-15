@@ -16,6 +16,9 @@ async function initialize(id: number): Promise<void> {
   if (env.version !== SEMANTIC_MODEL.runtimeVersion || !SEMANTIC_MODEL.licenseGatePassed) throw new Error('The pinned model/runtime license gate does not match this build.');
   env.allowLocalModels = false;
   env.allowRemoteModels = true;
+  // Transformers.js 4 makes some metadata requests without the revision, which then default to "main".
+  // Writing the commit into the template pins every model request, so offline loads match the cache.
+  env.remotePathTemplate = `{model}/resolve/${SEMANTIC_MODEL.revision}/`;
   env.useBrowserCache = false;
   env.useFSCache = false;
   // The WASM cache would turn the runtime module into a blob: URL, which the app's script policy blocks.

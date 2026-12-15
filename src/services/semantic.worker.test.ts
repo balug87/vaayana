@@ -4,10 +4,10 @@ import type { WorkerReply, WorkerRequest } from './semantic-info';
 
 const mocks = vi.hoisted(() => ({
   pipeline: vi.fn(),
-  env: { version: '4.3.2', allowLocalModels: false, allowRemoteModels: true, useBrowserCache: false, useFSCache: false, useCustomCache: false, customCache: undefined as unknown, backends: { onnx: { wasm: {} } } },
+  env: { version: '4.3.2', allowLocalModels: false, allowRemoteModels: true, useBrowserCache: false, useFSCache: false, remotePathTemplate: '{model}/resolve/{revision}/', useCustomCache: false, customCache: undefined as unknown, backends: { onnx: { wasm: {} } } },
 }));
 vi.mock('@huggingface/transformers', () => mocks);
-afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); mocks.pipeline.mockReset(); mocks.env.useCustomCache = false; mocks.env.customCache = undefined; });
+afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); mocks.pipeline.mockReset(); mocks.env.useCustomCache = false; mocks.env.customCache = undefined; mocks.env.remotePathTemplate = '{model}/resolve/{revision}/'; });
 
 async function initialize(cached: boolean, missingFile = 'config.json') {
   const match = vi.fn(async (url: string) => cached || !url.endsWith(`/${missingFile}`) ? new Response('cached') : undefined);
@@ -33,6 +33,13 @@ describe('offline worker cache preflight (mocked inference)', () => {
     expect(result.match).toHaveBeenCalledWith(`https://huggingface.co/${SEMANTIC_MODEL.id}/resolve/${SEMANTIC_MODEL.revision}/onnx/model_quantized.onnx`);
     expect(result.extractor).toHaveBeenCalledOnce();
     expect(result.fetcher).not.toHaveBeenCalled();
+  });
+  it('pins every model request to the model revision, never "main"', async () => {
+    const result = await initialize(true);
+    expect(result.reply.type).toBe('ready');
+    // The library fills {revision} with "main" when a call omits the revision, so it must not remain.
+    expect(mocks.env.remotePathTemplate).toBe(`{model}/resolve/${SEMANTIC_MODEL.revision}/`);
+    expect(mocks.env.remotePathTemplate).not.toContain('{revision}');
   });
   it.each(['config.json', 'tokenizer.json', 'tokenizer_config.json', 'onnx/model_quantized.onnx'])('fails before pipeline loading or any download if offline %s is missing', async missingFile => {
     const result = await initialize(false, missingFile);
