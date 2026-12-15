@@ -47,9 +47,7 @@ export async function downloadCoverLink(value: string, signal?: AbortSignal, fet
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(type)) throw new CoverLinkError('This link is not a JPEG, PNG, or WebP picture.');
   const declared = Number(response.headers.get('content-length'));
   if (declared > COVER_PHOTO_LIMITS.sourceBytes) throw new CoverLinkError('This picture is larger than 10 MiB.');
-  const blob = await response.blob();
-  if (blob.size > COVER_PHOTO_LIMITS.sourceBytes) throw new CoverLinkError('This picture is larger than 10 MiB.');
-  return new File([blob], 'linked-cover', { type });
+  return new File([await readLimited(response, COVER_PHOTO_LIMITS.sourceBytes)], 'linked-cover', { type });
 }
 
 /** The first picture file in a paste, if any (for example a picture copied from a web page). */
@@ -58,4 +56,20 @@ export function pastedPicture(data: DataTransfer | null): File | undefined {
     if (item.kind === 'file' && ['image/jpeg', 'image/png', 'image/webp'].includes(item.type)) return item.getAsFile() ?? undefined;
   }
   return undefined;
+}
+
+/** Reads a response body, stopping as soon as it passes limit bytes (a missing or wrong length header is not trusted). */
+async function readLimited(response: Response, limit: number): Promise<Blob> {
+  const tooLarge = () => new CoverLinkError('This picture is larger than 10 MiB.');
+  if (!response.body) { const blob = await response.blob(); if (blob.size > limit) throw tooLarge(); return blob; }
+  const reader = response.body.getReader(), chunks: Uint8Array<ArrayBuffer>[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) { await reader.cancel().catch(() => undefined); throw tooLarge(); }
+    chunks.push(value as Uint8Array<ArrayBuffer>);
+  }
+  return new Blob(chunks);
 }

@@ -36,6 +36,13 @@ describe('picture links', () => {
     await expect(downloadCoverLink(link, undefined, picture({ 'content-type': 'image/png', 'content-length': String(11 * 1024 * 1024) }))).rejects.toThrow('larger than 10 MiB');
     await expect(downloadCoverLink(link, undefined, vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch')))).rejects.toBeInstanceOf(CoverLinkError);
   });
+  it('stops reading a body larger than 10 MiB even without a length header', async () => {
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({ pull(controller) { pulled++; controller.enqueue(new Uint8Array(1024 * 1024)); } });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(body, { headers: { 'content-type': 'image/jpeg' } }));
+    await expect(downloadCoverLink(link, undefined, fetcher)).rejects.toThrow('larger than 10 MiB');
+    expect(pulled).toBeLessThan(14);
+  });
   it('passes on a cancel from the caller', async () => {
     const controller = new AbortController(); controller.abort();
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => { if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError'); return new Response(); });

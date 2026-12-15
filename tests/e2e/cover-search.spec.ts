@@ -58,8 +58,8 @@ async function prepare(page: Page, context: BrowserContext, baseURL: string) {
 test('the Covers page searches by ISBN and by ASIN, and marks the ISBN edition as the best guess', async ({ page, context, baseURL }) => {
   const { network, extra } = await prepare(page, context, baseURL!);
   try {
-    const search = region(page).getByRole('searchbox', { name: `Search covers for ${title}` });
-    await expect(region(page).getByRole('button', { name: 'Search', exact: true })).toBeDisabled();
+    const search = region(page).getByRole('searchbox', { name: `Cover search for ${title}` });
+    await expect(region(page).getByRole('button', { name: `Search covers for ${title}`, exact: true })).toBeDisabled();
     await search.fill('978-0-306-40615-7');
     await search.press('Enter');
     const first = region(page).getByRole('article', { name: `Cover option 1 for ${title}` });
@@ -74,7 +74,7 @@ test('the Covers page searches by ISBN and by ASIN, and marks the ISBN edition a
     // Nothing is applied by searching.
     await expect(page.getByRole('button', { name: 'Approve best guesses on this page (1)', exact: true })).toBeVisible();
     await search.fill('B00SYNTH01');
-    await region(page).getByRole('button', { name: 'Search', exact: true }).click();
+    await region(page).getByRole('button', { name: `Search covers for ${title}`, exact: true }).click();
     await expect(region(page)).toContainText('Results for ASIN B00SYNTH01.');
     await expect(region(page).getByRole('article', { name: `Cover option 1 for ${title}` })).toContainText('Found by Amazon ASIN');
     expectReviewPrivacy(network);
@@ -113,7 +113,7 @@ test.describe('on an iPhone-sized touch screen', () => {
   test('the search field and picture link fit and work', async ({ page, context, baseURL }) => {
     const { network } = await prepare(page, context, baseURL!);
     try {
-      const search = region(page).getByRole('searchbox', { name: `Search covers for ${title}` });
+      const search = region(page).getByRole('searchbox', { name: `Cover search for ${title}` });
       await search.fill(isbn);
       await search.press('Enter');
       await expect(region(page)).toContainText(`Results for ISBN ${isbn}.`);

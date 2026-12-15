@@ -235,7 +235,8 @@ async function googleCandidates(input: CoverLookupInput, signal: AbortSignal, gu
     // Same labels as Open Library options: the reader sees how well each one matches.
     return volumes.slice(0, 6).map(volume => ({
       source: 'google-books' as const, volumeId: volume.volumeId, title: volume.title, authors: volume.authors,
-      evidence: query && 'isbn' in query ? 'isbn-match' as const : !titlesMatch(input.title, volume.title) ? 'title-differs' as const : !local || !volume.authors.length ? 'author-unverified' as const :
+      // isbn-match only when the volume itself lists the searched ISBN; otherwise the usual title and author check.
+      evidence: query && 'isbn' in query && volume.isbns.includes(query.isbn) ? 'isbn-match' as const : !titlesMatch(input.title, volume.title) ? 'title-differs' as const : !local || !volume.authors.length ? 'author-unverified' as const :
         volume.authors.map(nameKey).includes(local) ? 'exact-title-author' as const : 'author-differs' as const,
       ...(volume.publishedDate ? { publishedDate: volume.publishedDate } : {}),
     }));
@@ -324,7 +325,11 @@ async function lookupCover(input: CoverLookupInput, options: CoverRequestOptions
     const identifierCandidates: OpenLibraryCoverCandidate[] = [];
     // Review: the edition with the saved ISBN comes first, and the title searches still run.
     const savedIsbn = review && input.isbn ? toIsbn13(input.isbn) : undefined;
-    const isbnFirst = savedIsbn ? await isbnEdition(savedIsbn) : [];
+    // This extra request can only add options: if it fails, the title and author searches still run.
+    const isbnFirst = savedIsbn ? await isbnEdition(savedIsbn).catch((error: unknown) => {
+      if (error instanceof DOMException && error.name === 'AbortError' || controller.signal.aborted) throw error;
+      return [];
+    }) : [];
 
     /* ----- Step A: saved identifiers (automatic lookups only) ----- */
     if (!review && (input.editionKey || input.workKey || input.isbn && toIsbn13(input.isbn))) {

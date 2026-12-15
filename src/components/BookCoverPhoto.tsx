@@ -29,7 +29,8 @@ export function BookCoverPhoto({ book, notify, covers = true }: { book: Book; no
   const [query, setQuery] = useState('');
   const [link, setLink] = useState('');
   // Stop a running search when the dialog closes.
-  useEffect(() => () => controller.current?.abort(), []);
+  const linkController = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => { controller.current?.abort(); linkController.current?.abort(); }, []);
   const uploaded = book.cover?.kind === 'uploaded';
   async function upload(file: File) {
     // Capture BEFORE decoding. A later cover/photo change must never be overwritten by stale work.
@@ -44,10 +45,16 @@ export function BookCoverPhoto({ book, notify, covers = true }: { book: Book; no
   }
   /** Loads the picture at a pasted link, then stores it like an uploaded photo. */
   async function fromLink() {
+    // Closing the dialog cancels the download, so nothing is saved afterwards.
+    const abort = new AbortController(); linkController.current = abort;
     setBusy(true); setError('');
     let file: File;
-    try { file = await downloadCoverLink(link); }
-    catch (reason) { setError(reason instanceof CoverLinkError ? reason.message : 'The picture could not be loaded. Your current cover has not changed.'); setBusy(false); return; }
+    try { file = await downloadCoverLink(link, abort.signal); }
+    catch (reason) {
+      if (abort.signal.aborted) return;
+      setError(reason instanceof CoverLinkError ? reason.message : 'The picture could not be loaded. Your current cover has not changed.'); setBusy(false); return;
+    }
+    if (abort.signal.aborted) return;
     setBusy(false); setLink('');
     await upload(file);
   }

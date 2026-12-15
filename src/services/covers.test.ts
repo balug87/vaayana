@@ -306,10 +306,19 @@ describe('Google Books review options', () => {
     expect(googleFetch).not.toHaveBeenCalled();
   });
 
-  it('searches Google Books by ISBN for an ISBN search, and marks those options', async () => {
-    googleFetch.mockResolvedValue(new Response(JSON.stringify({ items: [{ ...volume, volumeInfo: { ...volume.volumeInfo, title: 'Other Title' } }] })));
+  it('searches Google Books by ISBN, and marks only volumes that list that ISBN', async () => {
+    const listed = { ...volume, id: 'gVolumeListed', volumeInfo: { ...volume.volumeInfo, title: 'Other Title', industryIdentifiers: [{ type: 'ISBN_10', identifier: '0306406152' }] } };
+    const unlisted = { ...volume, id: 'gVolumeOther1', volumeInfo: { ...volume.volumeInfo, title: 'Other Title', industryIdentifiers: [{ type: 'ISBN_13', identifier: '9781234567897' }] } };
+    const bare = { ...volume, id: 'gVolumeBare01' };
+    googleFetch.mockResolvedValue(new Response(JSON.stringify({ items: [listed, unlisted, bare] })));
     const result = await findCoverOptions(input, { client: empty(), query: { kind: 'isbn', isbn: '9780306406157' } });
-    expect(result.candidates).toEqual([expect.objectContaining({ source: 'google-books', evidence: 'isbn-match' })]);
+    // An unverified volume falls back to the usual title and author check, so it cannot outrank a real ISBN match.
+    expect(result.candidates).toEqual([
+      expect.objectContaining({ volumeId: 'gVolumeListed', evidence: 'isbn-match' }),
+      expect.objectContaining({ volumeId: 'gVolumeOther1', evidence: 'title-differs' }),
+      expect.objectContaining({ volumeId: 'gVolumeBare01', evidence: 'exact-title-author' }),
+    ]);
+    expect(new URL(String(googleFetch.mock.calls[0][0])).searchParams.get('fields')).toContain('industryIdentifiers');
     expect(new URL(String(googleFetch.mock.calls[0][0])).searchParams.get('q')).toBe('isbn:9780306406157');
   });
   it('adds Google options in a manual review too', async () => {
@@ -366,6 +375,14 @@ describe('search by ISBN, ASIN or text', () => {
     const options = routed(url => url.pathname === `/isbn/${isbn}.json` ? edition : url.pathname === '/search.json' ? { numFound: 1, docs: [doc] } : undefined);
     const result = await findCoverOptions({ ...input, isbn: '0-306-40615-2' }, options);
     expect(result.candidates?.map(candidate => candidate.evidence)).toEqual(['isbn-match', 'exact-title-author']);
+  });
+  it('a failing saved-ISBN request does not stop the title and author searches', async () => {
+    const options = routed(url => url.pathname === `/isbn/${isbn}.json` ? 'not a record' : url.pathname === '/search.json' ? { numFound: 1, docs: [doc] } : undefined);
+    const fetcher = options.fetcher.getMockImplementation()!;
+    options.fetcher.mockImplementation(async (url, init) => String(url).includes('/isbn/') ? new Response('<html>Server error</html>', { status: 200 }) : fetcher(url, init));
+    const result = await findCoverOptions({ ...input, isbn }, options);
+    expect(result.candidates).toEqual([expect.objectContaining({ coverId: 345, evidence: 'exact-title-author' })]);
+    expect(options.fetcher.mock.calls.some(call => String(call[0]).includes('/isbn/'))).toBe(true);
   });
   it('an automatic lookup never applies a typed search', async () => {
     const options = routed(() => ({ numFound: 0, docs: [] }));

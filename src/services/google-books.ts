@@ -1,5 +1,6 @@
 import { GOOGLE_VOLUME_ID } from '../domain/cover-options';
 import { throwIfAborted } from './network';
+import { toIsbn13 } from './books';
 
 /**
  * Google Books cover options.
@@ -33,8 +34,8 @@ export function subscribeGoogleBooks(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-/** One volume as Vaayana needs it: ID, title, authors and publication date. Only volumes with a cover. */
-export interface GoogleVolume { volumeId: string; title: string; authors: string[]; publishedDate?: string }
+/** One volume as Vaayana needs it: ID, title, authors, publication date and its ISBNs (as ISBN-13). Only volumes with a cover. */
+export interface GoogleVolume { volumeId: string; title: string; authors: string[]; publishedDate?: string; isbns: string[] }
 
 // The time before which the next request must wait (one request per second).
 let nextRequest = 0;
@@ -57,7 +58,7 @@ export async function searchGoogleVolumes(query: { title: string; author?: strin
   const q = 'isbn' in query ? `isbn:${query.isbn.replace(/[^0-9X]/gi, '')}` : 'text' in query ? clean(query.text) :
     `intitle:"${clean(query.title)}"` + (query.author ? ` inauthor:"${clean(query.author)}"` : '');
   const params = new URLSearchParams({ q, maxResults: '10', printType: 'books', key,
-    fields: 'items(id,volumeInfo(title,subtitle,authors,publishedDate,imageLinks/thumbnail))' });
+    fields: 'items(id,volumeInfo(title,subtitle,authors,publishedDate,industryIdentifiers,imageLinks/thumbnail))' });
   // The key only works from this website, so the browser must send the site address (not the full page address).
   const response = await fetcher(`https://www.googleapis.com/books/v1/volumes?${params}`, { signal, credentials: 'omit', referrerPolicy: 'strict-origin' });
   if (!response.ok) throw new Error(`Google Books lookup failed (${response.status}).`);
@@ -74,7 +75,13 @@ export async function searchGoogleVolumes(query: { title: string; author?: strin
     const authors = Array.isArray(info.authors) ? info.authors.filter((v): v is string => typeof v === 'string' && !!v.trim() && v.length <= 500).map(v => v.trim()).slice(0, 20) : [];
     const publishedDate = typeof info.publishedDate === 'string' && info.publishedDate.trim() && info.publishedDate.length <= 100 ? info.publishedDate.trim() : undefined;
     if (volumes.some(volume => volume.volumeId === row.id)) continue;
-    volumes.push({ volumeId: row.id, title: info.title.trim() + subtitle, authors, ...(publishedDate ? { publishedDate } : {}) });
+    // ISBN-10 and ISBN-13 identifiers, as ISBN-13. Other identifier types are ignored.
+    const isbns = (Array.isArray(info.industryIdentifiers) ? info.industryIdentifiers : []).slice(0, 10).flatMap(value => {
+      const id = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+      const isbn = (id.type === 'ISBN_10' || id.type === 'ISBN_13') && typeof id.identifier === 'string' && id.identifier.length <= 20 ? toIsbn13(id.identifier) : undefined;
+      return isbn ? [isbn] : [];
+    });
+    volumes.push({ volumeId: row.id, title: info.title.trim() + subtitle, authors, ...(publishedDate ? { publishedDate } : {}), isbns });
   }
   return volumes;
 }
