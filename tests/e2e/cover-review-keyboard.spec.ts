@@ -75,6 +75,10 @@ test('bulk approve shows the best guesses, needs a confirm, and the whole batch 
 test('keyboard review: next, pick, approve, skip and undo without the mouse', async ({ page, context, baseURL }) => {
   const network = await prepare(page, context, baseURL!);
   try {
+    // Keys do nothing until a book has focus; Tab reaches the first book's controls.
+    await page.keyboard.press('j');
+    await expect(region(page, beta)).not.toBeFocused();
+    await region(page, alpha).getByRole('button', { name: 'Open book / upload photo', exact: true }).focus();
     await page.keyboard.press('j');
     await expect(region(page, beta)).toBeFocused();
     await page.keyboard.press('k');
@@ -88,16 +92,42 @@ test('keyboard review: next, pick, approve, skip and undo without the mouse', as
     await expect(region(page, beta)).toHaveCount(0);
     // Gamma moves up into Beta's place and keeps focus.
     await expect(region(page, gamma)).toBeFocused();
-    await page.keyboard.press('s');
-    await expect(region(page, gamma)).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Skipped (1)', exact: true })).toBeVisible();
     await page.keyboard.press('k');
     await expect(region(page, alpha)).toBeFocused();
     await page.keyboard.press('a');
     await expect(region(page, alpha)).toHaveCount(0);
+    // Gamma moves up and keeps focus; U undoes the approval once it has finished.
+    await expect(region(page, gamma)).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Undo approval', exact: true })).toBeEnabled();
     await page.keyboard.press('u');
     await expect(region(page, alpha)).toBeVisible();
     await expect(page.getByLabel('Cover review status', { exact: true })).toContainText('1 book is back in review');
+    // S skips the focused book.
+    await region(page, gamma).focus();
+    await page.keyboard.press('s');
+    await expect(region(page, gamma)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Skipped (1)', exact: true })).toBeVisible();
+    expectReviewPrivacy(network);
+  } finally { network.releaseAll(); }
+});
+
+test('review keys do nothing while the book dialog is open on top of the Covers page', async ({ page, context, baseURL }) => {
+  const network = await prepare(page, context, baseURL!);
+  try {
+    await region(page, alpha).getByRole('button', { name: 'Open book / upload photo', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: alpha, exact: true });
+    await expect(dialog).toBeVisible();
+    // Focus a button inside the dialog, then press every review key.
+    await dialog.getByRole('button', { name: 'Find cover', exact: true }).focus();
+    for (const key of ['j', 'k', 'ArrowDown', '1', '2', 'a', 's', 'u']) await page.keyboard.press(key);
+    await expect(dialog.getByRole('button', { name: 'Find cover', exact: true })).toBeFocused();
+    await dialog.getByRole('button', { name: 'Close dialog', exact: true }).click();
+    // Nothing behind the dialog was picked, approved or skipped.
+    await expect(page.getByRole('button', { name: 'Skipped (0)', exact: true })).toBeVisible();
+    await expect(page.getByLabel('Cover review status', { exact: true })).not.toContainText(/approved|skipped/i);
+    for (const title of [alpha, beta, gamma]) await expect(region(page, title)).toBeVisible();
+    await expect(region(page, alpha).locator('.is-chosen')).toHaveCount(1); // Still the best guess, not option 2.
+    await expect(region(page, alpha).getByRole('article', { name: `Cover option 1 for ${alpha}` })).toHaveClass(/is-chosen/);
     expectReviewPrivacy(network);
   } finally { network.releaseAll(); }
 });

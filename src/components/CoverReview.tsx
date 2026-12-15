@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { CheckCheck, Search, Undo2, X } from 'lucide-react';
 import type { CoverReviewCandidate, CoverReviewEntry, Settings } from '../domain/types';
 import type { CoverReviewsState } from '../hooks/useCoverReviews';
@@ -19,7 +19,11 @@ const evidence: Record<CoverReviewCandidate['evidence'], string> = {
 const identity = (entry: CoverReviewEntry) => ({ attemptId: entry.attemptId, queryFingerprint: entry.queryFingerprint, expectedCoverRevision: entry.expectedCoverRevision });
 type Operation = { kind: 'find' | 'approve' | 'skip' | 'enable' | 'undo'; workId?: string; index?: number; total?: number };
 const PAGE = 6;
-/** Keys for fast review. Ignored while typing in a field or with Ctrl, Cmd or Alt held. */
+/**
+ * Keys for fast review. They only work while focus is inside the list of books (WCAG 2.1.4: single-key
+ * shortcuts active only on focus), so they never act from a dialog or another part of the page.
+ * Ignored while typing in a field or with Ctrl, Cmd or Alt held.
+ */
 const KEYS = { next: ['j', 'ArrowDown'], previous: ['k', 'ArrowUp'], approve: ['a'], skip: ['s'], undo: ['u'] };
 const typing = (target: EventTarget | null) => target instanceof HTMLElement &&
   (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
@@ -43,12 +47,14 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
   // Keyboard review: the current book on this page, and the option picked for each book (by option key).
   const [current, setCurrent] = useState(0);
   const [picked, setPicked] = useState<Record<string, string>>({});
-  const bookRefs = useRef(new Map<string, HTMLElement>());
+  const bookRefs = useRef(new Map<string, HTMLElement>()), board = useRef<HTMLDivElement>(null);
   const keyboard = useRef(false);
   // The last approval or batch of approvals, until something else is approved or it is undone.
   const [undoable, setUndoable] = useState<CoverApprovalUndo[]>([]);
   const [confirmBulk, setConfirmBulk] = useState(false);
-  const confirmButton = useRef<HTMLButtonElement>(null);
+  const confirmButton = useRef<HTMLButtonElement>(null), bulkButton = useRef<HTMLButtonElement>(null);
+  const cancelled = useRef(false);
+  const cancelBulk = () => { cancelled.current = true; setConfirmBulk(false); };
   const controller = useRef<AbortController | undefined>(undefined);
   const mounted = useRef(true);
   useEffect(() => {
@@ -95,12 +101,16 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
   useEffect(() => {
     if (!keyboard.current) return;
     const active = document.activeElement;
-    if (active && active !== document.body && document.contains(active) && !bookRefs.current.get(visible[currentIndex]?.target.workId ?? '')?.contains(active) &&
-      !(active instanceof HTMLElement && active.classList.contains('cover-review-book'))) return;
+    // Only move focus that is already in the list of books (or was lost when a book left the page).
+    if (active && active !== document.body && document.contains(active) && !board.current?.contains(active)) return;
     const element = bookRefs.current.get(visible[currentIndex]?.target.workId ?? '');
     if (element && element !== active) { element.focus({ preventScroll: true }); element.scrollIntoView?.({ block: 'nearest' }); }
   }, [visibleIds, currentIndex]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (confirmBulk) confirmButton.current?.focus(); }, [confirmBulk]);
+  // Focus the confirm button when the panel opens, and go back to the bulk button when it is cancelled.
+  useEffect(() => {
+    if (confirmBulk) confirmButton.current?.focus();
+    else if (cancelled.current) { cancelled.current = false; bulkButton.current?.focus(); }
+  }, [confirmBulk]);
   const errorFor = (workId: string, value: string) => setErrors(previous => ({ ...previous, [workId]: value }));
   async function find(entries: CoverReviewEntry[]) {
     if (busy) return;
@@ -172,7 +182,8 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
       }
     } finally {
       if (mounted.current) {
-        setOperation(undefined); setUndoable(done);
+        // A batch where nothing was approved keeps the earlier undo.
+        setOperation(undefined); if (done.length) setUndoable(done);
         setMessage(`Approved ${done.length} ${done.length === 1 ? 'cover' : 'covers'}.${failed ? ` ${failed} could not be approved because the book or its cover changed. Review them again.` : ''} Only covers changed.`);
       }
     }
@@ -195,24 +206,26 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
       }
     }
   }
-  function move(step: 1 | -1) {
+  function move(step: 1 | -1, from = currentIndex) {
     keyboard.current = true;
-    const next = currentIndex + step;
+    const next = from + step;
     if (next >= 0 && next < visible.length) { setCurrent(next); return; }
     // Past the end of the page: go to the next or previous page.
     if (step === 1 && (pageIndex + 1) * PAGE < filtered.length) { setPage(pageIndex + 1); setCurrent(0); }
     else if (step === -1 && pageIndex > 0) { setPage(pageIndex - 1); setCurrent(PAGE - 1); }
-    else bookRefs.current.get(visible[currentIndex]?.target.workId ?? '')?.focus();
+    else bookRefs.current.get(visible[from]?.target.workId ?? '')?.focus();
   }
-  // Keyboard review, while this page is open.
-  const onKey = useRef<(event: KeyboardEvent) => void>(() => undefined);
-  onKey.current = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || typing(event.target)) return;
-    if (confirmBulk) { if (event.key === 'Escape') { event.preventDefault(); setConfirmBulk(false); } return; }
+  // Keyboard review: attached to the list of books, so it only hears keys pressed while a book has focus.
+  function onKey(event: KeyboardEvent<HTMLElement>) {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || typing(event.target) || confirmBulk) return;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-    const entry = visible[currentIndex];
-    if (KEYS.next.includes(key)) { event.preventDefault(); move(1); }
-    else if (KEYS.previous.includes(key)) { event.preventDefault(); move(-1); }
+    // The book that has focus (or contains it) is the one the key acts on.
+    const focused = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[data-work-id]')?.dataset.workId : undefined;
+    const focusedIndex = visible.findIndex(row => row.target.workId === focused);
+    const from = focusedIndex >= 0 ? focusedIndex : currentIndex, entry = visible[from];
+    if (from !== currentIndex) setCurrent(from);
+    if (KEYS.next.includes(key)) { event.preventDefault(); move(1, from); }
+    else if (KEYS.previous.includes(key)) { event.preventDefault(); move(-1, from); }
     else if (KEYS.undo.includes(key)) { event.preventDefault(); void undo(); }
     else if (!entry) return;
     else if (KEYS.approve.includes(key)) {
@@ -227,12 +240,7 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
       const option = usableFor(entry).slice(0, shown[entry.target.workId] ?? 6)[Number(key) - 1];
       if (option) { event.preventDefault(); keyboard.current = true; setPicked(previous => ({ ...previous, [entry.target.workId]: candidateKey(option) })); }
     }
-  };
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => onKey.current(event);
-    window.addEventListener('keydown', listener);
-    return () => window.removeEventListener('keydown', listener);
-  }, []);
+  }
   async function enable() {
     if (busy) return;
     setOperation({ kind: 'enable' }); setMessage('');
@@ -251,14 +259,15 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
       <div className="view-switch" role="group" aria-label="Cover review filter">{(optionCount ? ['options', 'pending', 'skipped'] as const : ['pending', 'skipped'] as const).map(value => <button key={value} aria-pressed={activeTab === value} onClick={() => { setFilter(value); setPage(0); setCurrent(0); }}>{value === 'options' ? 'With options' : value === 'pending' ? 'Needs review' : 'Skipped'} ({merged.filter(entry => inFilter(entry, value)).length})</button>)}</div>
       <button className="secondary-button" disabled={busy || !permitted || !online || !visible.length} onClick={() => void find(visible)}><Search size={16} /> Find options for these books</button>
       {operation?.kind === 'find' && <button className="text-button" onClick={() => controller.current?.abort()}><X size={15} /> Cancel finding options</button>}
-      <button className="secondary-button" disabled={busy || !permitted || !guesses.length || confirmBulk} onClick={() => setConfirmBulk(true)}><CheckCheck size={16} /> Approve best guesses on this page ({guesses.length})</button>
+      <button ref={bulkButton} className="secondary-button" disabled={busy || !permitted || !guesses.length || confirmBulk} onClick={() => setConfirmBulk(true)}><CheckCheck size={16} /> Approve best guesses on this page ({guesses.length})</button>
     </div>
-    <p className="cover-review-keys" aria-label="Keyboard shortcuts"><span><kbd>J</kbd> or <kbd>↓</kbd> next book</span><span><kbd>K</kbd> or <kbd>↑</kbd> previous</span><span><kbd>1</kbd>–<kbd>9</kbd> pick option</span><span><kbd>A</kbd> approve</span><span><kbd>S</kbd> skip</span><span><kbd>U</kbd> undo</span></p>
-    {confirmBulk && <section className="notice cover-review-confirm" role="group" aria-label="Confirm approving best guesses">
+    <div className="cover-review-keys" role="note" aria-label="Keyboard shortcuts"><span>Tab to a book or click it, then:</span><span><kbd>J</kbd> or <kbd>↓</kbd> next book</span><span><kbd>K</kbd> or <kbd>↑</kbd> previous</span><span><kbd>1</kbd>–<kbd>9</kbd> pick option</span><span><kbd>A</kbd> approve</span><span><kbd>S</kbd> skip</span><span><kbd>U</kbd> undo</span></div>
+    {confirmBulk && <section className="notice cover-review-confirm" role="group" aria-label="Confirm approving best guesses"
+      onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); cancelBulk(); } }}>
       <strong>Approve {guesses.length} best {guesses.length === 1 ? 'guess' : 'guesses'} on this page?</strong>
       <p className="small-print">Only these covers change. You can undo the whole batch afterwards.</p>
       <ul>{guesses.map(({ entry, guess }) => <li key={entry.target.workId}><strong>{entry.target.title}</strong>: {guess.reason}</li>)}</ul>
-      <div className="inline-actions"><button ref={confirmButton} className="primary-button" onClick={() => void approveGuesses()}>Approve {guesses.length} {guesses.length === 1 ? 'cover' : 'covers'}</button><button className="text-button" onClick={() => setConfirmBulk(false)}>Cancel</button></div>
+      <div className="inline-actions"><button ref={confirmButton} className="primary-button" onClick={() => void approveGuesses()}>Approve {guesses.length} {guesses.length === 1 ? 'cover' : 'covers'}</button><button className="text-button" onClick={cancelBulk}>Cancel</button></div>
     </section>}
     <div className="cover-review-status-row">
       <div role="status" aria-live="polite" aria-label="Cover review status" className="cover-review-status">{operation?.kind === 'find' ? `Finding options ${operation.index} of ${operation.total}…` : message}</div>
@@ -267,7 +276,7 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
     <ErrorMessage message={reviews.error} />
     {reviews.error && <button className="secondary-button" onClick={reviews.reload}>Retry loading cover review</button>}
     {reviews.loading ? <p role="status">Loading saved cover options…</p> : !filtered.length && !reviews.error ? <EmptyState title={activeTab === 'skipped' ? 'No skipped books' : 'No covers waiting for review'}>{''}</EmptyState> : null}
-    <div className="cover-review-board" aria-label="Books needing cover review">
+    <div ref={board} className="cover-review-board" aria-label="Books needing cover review" onKeyDown={onKey}>
       {visible.map((entry, bookIndex) => {
         const workId = entry.target.workId, finding = operation?.kind === 'find' && operation.workId === workId;
         // Hide options with no real picture; if every saved option is missing, say so instead.
@@ -275,7 +284,7 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
         const cards = usable.slice(0, shown[workId] ?? 6);
         const guess = guessFor(entry), chosen = chosenFor(entry);
         return <section className={`cover-review-book${bookIndex === currentIndex ? ' is-current' : ''}`} key={workId} aria-label={`Cover review for ${entry.target.title}`} aria-busy={finding}
-          tabIndex={-1} aria-current={bookIndex === currentIndex ? 'true' : undefined}
+          tabIndex={-1} data-work-id={workId} aria-current={bookIndex === currentIndex ? 'true' : undefined}
           ref={element => { if (element) bookRefs.current.set(workId, element); else bookRefs.current.delete(workId); }}
           onFocus={() => setCurrent(bookIndex)}>
           <div className="cover-review-local"><BookCover book={{ title: entry.target.title, authors: entry.target.authors, cover: entry.target.cover, id: workId }} covers={permitted} /><div><span className="eyebrow">Your book</span><h2>{entry.target.title}</h2><p>{entry.target.authors.join(' · ') || 'Author unknown'}</p><button className="text-button" onClick={() => onSelectBook(workId)}>Open book / upload photo</button></div></div>

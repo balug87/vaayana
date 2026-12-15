@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { closeDetail, enableOnline, navigate, addManual, expectPinnedModelRequests, watchModelRequests } from './helpers';
+import { closeDetail, enableOnline, navigate, addManual, expectPinnedModelRequests, qaPath, watchModelRequests } from './helpers';
 import { deepenFixture, expandFixture } from './fixtures';
 import { observeTransfer, storageFootprint } from './measurements';
 import { writeFile } from 'node:fs/promises';
@@ -35,9 +35,9 @@ test('LIVE real Open Library lookup and both discovery lanes show sourced result
   const response = await request;
   expect(response.ok()).toBe(true);
   await expect(dialog.getByRole('button', { name: /Thinking.*Fast.*Slow/i }).first()).toBeVisible({ timeout: 20000 });
-  await page.screenshot({ path: 'docs/qa/live-metadata.png', fullPage: true });
+  await page.screenshot({ path: await qaPath('live-metadata.png'), fullPage: true });
   const report: Record<string, unknown> = { source: 'Open Library', status: response.status(), userVisibleMetadataResults: await dialog.locator('.search-result').count(), mocked: false, interest: 'Psychology', language: 'English', noPrivateDiarySent: true };
-  await writeFile('docs/qa/live-provider-measurements.json', JSON.stringify(report, null, 2));
+  await writeFile(await qaPath('live-provider-measurements.json'), JSON.stringify(report, null, 2));
   await closeDetail(page);
   await navigate(page, 'Discover');
   await page.getByLabel('Interests', { exact: true }).fill('Psychology');
@@ -47,14 +47,14 @@ test('LIVE real Open Library lookup and both discovery lanes show sourced result
   await Promise.allSettled(diagnosticReads);
   report.providerQueryDiagnostics = queryDiagnostics;
   report.deepenResultCount = await page.locator('.recommendation-card').count();
-  await writeFile('docs/qa/live-provider-measurements.json', JSON.stringify(report, null, 2));
+  await writeFile(await qaPath('live-provider-measurements.json'), JSON.stringify(report, null, 2));
   await expect(page.locator('.recommendation-card').first()).toBeVisible();
   report.deepenSourceUrls = await page.getByRole('link', { name: 'Source', exact: true }).evaluateAll(links => links.map(link => (link as HTMLAnchorElement).href));
   await expect(page.locator('.recommendation-reason').first()).toContainText(/psychology/i);
-  await page.screenshot({ path: 'docs/qa/live-discovery-deepen.png', fullPage: true });
+  await page.screenshot({ path: await qaPath('live-discovery-deepen.png'), fullPage: true });
   await page.getByRole('tab', { name: /^Expand/ }).click();
   report.expandResultCount = await page.locator('.recommendation-card').count();
-  await writeFile('docs/qa/live-provider-measurements.json', JSON.stringify(report, null, 2));
+  await writeFile(await qaPath('live-provider-measurements.json'), JSON.stringify(report, null, 2));
   await expect(page.locator('.recommendation-card').first()).toBeVisible();
   report.expandSourceUrls = await page.getByRole('link', { name: 'Source', exact: true }).evaluateAll(links => links.map(link => (link as HTMLAnchorElement).href));
   report.expandBridge = await page.locator('.recommendation-reason').first().textContent();
@@ -63,8 +63,8 @@ test('LIVE real Open Library lookup and both discovery lanes show sourced result
     expect(report.expandBridge).toContain('a broader curated bridge because cognitive anthropology returned no eligible candidates');
   }
   for (const url of [...report.deepenSourceUrls as string[], ...report.expandSourceUrls as string[]]) expect(url).toMatch(/^https:\/\/openlibrary\.org\/works\/OL\d+W$/);
-  await page.screenshot({ path: 'docs/qa/live-discovery-expand.png', fullPage: true });
-  await writeFile('docs/qa/live-provider-measurements.json', JSON.stringify(report, null, 2));
+  await page.screenshot({ path: await qaPath('live-discovery-expand.png'), fullPage: true });
+  await writeFile(await qaPath('live-provider-measurements.json'), JSON.stringify(report, null, 2));
   await testInfo.attach('live-provider', { body: JSON.stringify(report, null, 2), contentType: 'application/json' });
 });
 
@@ -170,7 +170,7 @@ test('LIVE consented MiniLM initialization, real local rerank, cached re-enable 
     // The redesign (25ffdb7) dropped the "Local semantic match" label; the reranked reason is the visible sign now.
     await expect(page.getByText(/Reranked by on-device semantic similarity/)).toBeVisible({ timeout: 20000 });
     report.realRerankWallMs = Date.now() - rerankStarted;
-    await page.screenshot({ path: 'docs/qa/live-semantic.png', fullPage: true });
+    await page.screenshot({ path: await qaPath('live-semantic.png'), fullPage: true });
     await page.reload();
     await navigate(page, 'Settings');
     await expect(page.getByText('Rule-based', { exact: true })).toBeVisible();
@@ -225,7 +225,7 @@ test('LIVE consented MiniLM initialization, real local rerank, cached re-enable 
     report.transferCoverageComplete = false;
     report.transferCaveat = 'Browser response observers did not expose the ONNX binary or WASM/module transfers, and reported negative sizes for some service-worker responses. The observed transfer/body sums are partial diagnostics (and can include an internal fetch plus its service-worker delivery), not total download bytes. Use exact CacheStorage payload sums to describe complete cached assets.';
     await transfers.stop().catch(() => {});
-    await writeFile('docs/qa/live-model-measurements.json', JSON.stringify(report, null, 2));
+    await writeFile(await qaPath('live-model-measurements.json'), JSON.stringify(report, null, 2));
     await testInfo.attach('actual-model-measurements', { body: JSON.stringify(report, null, 2), contentType: 'application/json' });
   }
 });

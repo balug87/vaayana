@@ -124,7 +124,8 @@ describe('actual visual review controls and local repository', () => {
 });
 const exact = (coverId: number, edition = false): CoverReviewCandidate => ({ coverId, source: 'open-library', providerKey: edition ? `/books/OL${coverId}M` : `/works/OL${coverId}W`,
   title: 'Invented Provider Match', authors: ['Example Writer'], evidence: 'exact-title-author' });
-const key = (value: string) => fireEvent.keyDown(document.body, { key: value });
+// Keys go to whatever has focus, like a real keyboard.
+const key = (value: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key: value });
 const coverOf = async (title: string) => (await repository.getSnapshot()).books.find(book => book.title === title)?.cover;
 describe('keyboard review', () => {
   it('marks the best guess with its reason, moves between books, picks with number keys, approves with A and skips with S', async () => {
@@ -139,7 +140,8 @@ describe('keyboard review', () => {
     expect(within(guess).getByText('Best guess')).toBeTruthy();
     expect(within(guess).getByText(/Edition record, title and author match/)).toBeTruthy();
     expect(await coverOf('Invented Alpha')).toMatchObject({ kind: 'none' });
-    // J moves to the next book and gives it keyboard focus; K goes back.
+    // Keys work once a book has focus (Tab or click); J moves to the next book and gives it keyboard focus; K goes back.
+    alpha.focus();
     key('j');
     const beta = view.getByRole('region', { name: 'Cover review for Invented Beta' });
     await waitFor(() => expect(document.activeElement).toBe(beta));
@@ -150,28 +152,38 @@ describe('keyboard review', () => {
     key('2'); key('a');
     await waitFor(async () => expect(await coverOf('Invented Beta')).toMatchObject({ kind: 'provider', coverId: 32 }));
     // The next book takes its place and keeps focus, so the reader can carry on.
-    await waitFor(() => expect(document.activeElement).toBe(view.getByRole('region', { name: 'Cover review for Invented Gamma' })));
-    key('s');
-    await waitFor(() => expect(view.queryByRole('region', { name: 'Cover review for Invented Gamma' })).toBeNull());
-    expect(await coverOf('Invented Gamma')).toMatchObject({ kind: 'none' });
+    const gamma = () => view.getByRole('region', { name: 'Cover review for Invented Gamma' });
+    await waitFor(() => expect(document.activeElement).toBe(gamma()));
     key('k');
     await waitFor(() => expect(document.activeElement).toBe(view.getByRole('region', { name: 'Cover review for Invented Alpha' })));
     key('a');
     await waitFor(async () => expect(await coverOf('Invented Alpha')).toMatchObject({ kind: 'provider', coverId: 23 }));
-    // U undoes the last approval only.
+    // Gamma moves up and keeps focus. Once the approval has finished, U undoes it (and only it).
+    await waitFor(() => expect(document.activeElement).toBe(gamma()));
+    await waitFor(() => expect((view.getByRole('button', { name: 'Undo approval' }) as HTMLButtonElement).disabled).toBe(false));
     key('u');
     await waitFor(async () => expect(await coverOf('Invented Alpha')).toMatchObject({ kind: 'none' }));
     expect(await coverOf('Invented Beta')).toMatchObject({ kind: 'provider', coverId: 32 });
     expect(await view.findByRole('region', { name: 'Cover review for Invented Alpha' })).toBeTruthy();
+    // S skips the focused book.
+    gamma().focus();
+    key('s');
+    await waitFor(() => expect(view.queryByRole('region', { name: 'Cover review for Invented Gamma' })).toBeNull());
+    expect(await coverOf('Invented Gamma')).toMatchObject({ kind: 'none' });
     expect(findCoverOptions).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
   });
-  it('ignores review keys while typing or with a modifier held', async () => {
+  it('ignores review keys outside the list of books, while typing, or with a modifier held', async () => {
     await seed('Invented Typing Book', [exact(61)]);
     const view = render(createElement(Harness));
-    await view.findByRole('region', { name: 'Cover review for Invented Typing Book' });
+    const group = await view.findByRole('region', { name: 'Cover review for Invented Typing Book' });
+    // Outside the list: a field, a button elsewhere (such as in a dialog), and the page itself.
     const input = document.createElement('input'); document.body.append(input);
-    fireEvent.keyDown(input, { key: 'a' });
-    fireEvent.keyDown(document.body, { key: 'a', metaKey: true });
+    const outside = document.createElement('button'); document.body.append(outside);
+    for (const target of [input, outside, document.body]) for (const value of ['a', 's', '1', 'u', 'ArrowDown']) {
+      expect(fireEvent.keyDown(target, { key: value })).toBe(true); // Not handled, so arrows still scroll.
+    }
+    fireEvent.keyDown(group, { key: 'a', metaKey: true });
+    outside.remove();
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(await coverOf('Invented Typing Book')).toMatchObject({ kind: 'none' });
     input.remove();

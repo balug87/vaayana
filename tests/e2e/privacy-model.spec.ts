@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { addManual, closeDetail, enableOnline, navigate, setPreference } from './helpers';
+import { addManual, closeDetail, enableOnline, navigate, setPreference, qaPath } from './helpers';
 import { mockLookup } from './fixtures';
 import { writeFile } from 'node:fs/promises';
 
@@ -104,7 +104,7 @@ test('stalled mock cover request is cancelled when cover loading is disabled', a
     expect(finished, 'Disabled cover loading should not consume the stalled image response').toEqual([]);
   } finally {
     releaseCover();
-    await writeFile('docs/qa/cover-privacy-observation.json', JSON.stringify({
+    await writeFile(await qaPath('cover-privacy-observation.json'), JSON.stringify({
       fixture: 'synthetic stalled Open Library cover response',
       cancelledRequests: cancelled.length,
       finishedRequests: finished.length,
