@@ -154,7 +154,12 @@ export async function skipCoverReview(workId: ID, input: CoverReviewIdentity): P
     return { applied: true };
   });
 }
-export async function approveCoverCandidate(workId: ID, input: CoverReviewIdentity & { optionKey: string }): Promise<{ applied: boolean }> {
+/** What an approval replaced, so the reader can undo it while nothing else has changed the cover. */
+export interface CoverApprovalUndo {
+  workId: ID; attemptId: ID; approvedRevision: string;
+  previous: { provider?: CoverState['provider']; google?: CoverState['google'] };
+}
+export async function approveCoverCandidate(workId: ID, input: CoverReviewIdentity & { optionKey: string }): Promise<{ applied: boolean; undo?: CoverApprovalUndo }> {
   return db.transaction('rw', db.tables, async () => {
     const job = await jobs().get(workId), current = await target(workId), settings = await preferences();
     if (!job || !current || job.status !== 'no-match' || !reviewable(job, current) ||
@@ -168,12 +173,37 @@ export async function approveCoverCandidate(workId: ID, input: CoverReviewIdenti
     const previous = await db.entity('coverStates').where('workId').equals(workId).first();
     const fetchedAt = new Date().toISOString();
     // Google: keep any Open Library cover underneath. Open Library: replaces any earlier Google choice.
-    await putPortableCover(stamp(candidate.source === 'google-books'
+    const approved = stamp(candidate.source === 'google-books'
       ? { workId, ...(previous?.provider ? { provider: previous.provider } : {}), google: { volumeId: candidate.volumeId, fetchedAt } }
-      : { workId, provider: { coverId: candidate.coverId, source: candidate.source, fetchedAt } }, previous));
+      : { workId, provider: { coverId: candidate.coverId, source: candidate.source, fetchedAt } }, previous);
+    await putPortableCover(approved);
     const meta = await getMeta();
     await db.meta.put({ ...meta, revision: meta.revision + 1 });
     await jobs().put({ ...job, status: 'found', reviewDecision: 'approved' });
+    return { applied: true, undo: { workId, attemptId: job.attemptId, approvedRevision: approved.revision,
+      previous: { ...(previous?.provider ? { provider: previous.provider } : {}), ...(previous?.google ? { google: previous.google } : {}) } } };
+  });
+}
+/**
+ * Undo one approval from this session: puts back the cover it replaced and returns the book to review
+ * with the same options. Refused (applied: false) when anything changed the cover or the book since.
+ * The restored cover gets a new revision, so an older backup cannot bring the approved cover back.
+ */
+export async function undoCoverApproval(undo: CoverApprovalUndo): Promise<{ applied: boolean }> {
+  return db.transaction('rw', db.tables, async () => {
+    const job = await jobs().get(undo.workId), state = await db.entity('coverStates').where('workId').equals(undo.workId).first();
+    if (!job || !state || job.status !== 'found' || job.reviewDecision !== 'approved' || job.attemptId !== undo.attemptId ||
+      state.revision !== undo.approvedRevision || state.uploaded) return { applied: false };
+    const restored = stamp({ workId: undo.workId, ...(undo.previous.provider ? { provider: undo.previous.provider } : {}),
+      ...(undo.previous.google ? { google: undo.previous.google } : {}) }, state);
+    await putPortableCover(restored);
+    const meta = await getMeta();
+    await db.meta.put({ ...meta, revision: meta.revision + 1 });
+    const current = await target(undo.workId);
+    if (!current) return { applied: false };
+    // Back to an answered lookup with its saved options, tied to the restored cover.
+    await jobs().put({ ...job, status: 'no-match', reviewDecision: 'pending', expectedCoverRevision: current.coverRevision,
+      expectedProviderCoverId: providerCoverId(current) });
     return { applied: true };
   });
 }

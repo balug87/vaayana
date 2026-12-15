@@ -4,7 +4,7 @@ import type { CoverLookupResult, CoverReviewCandidate, CoverReviewEntry, OpenLib
 import { db, readEntities, stamp } from './db';
 import { addBook, deleteBook, getSnapshot, saveSettings, updateBook } from './library';
 import { approveCoverCandidate, beginCoverLookup, completeCoverLookup, getCoverQueueSnapshot, getCoverReviewEntries,
-  getCoverTargets, revertUploadedCover, saveUploadedCover, setCoverQueuePaused, skipCoverReview } from './repository';
+  getCoverTargets, revertUploadedCover, saveUploadedCover, setCoverQueuePaused, skipCoverReview, undoCoverApproval } from './repository';
 import { BACKUP_LIMITS, commitImport, exportBackup, previewImport } from './backup';
 import { serializePortableBackup } from './portable-backup';
 import { parseBackup } from './backup-validation';
@@ -80,7 +80,7 @@ describe('device-local cover review', () => {
     expect(await beginCoverLookup(id, { queryFingerprint: current.queryFingerprint })).toBeUndefined();
     const entry = await unresolved(id);
     expect(entry.attemptId).not.toBe(old.attemptId);
-    expect(await approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' })).toEqual({ applied: true });
+    expect(await approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' })).toMatchObject({ applied: true });
     expect((await getSnapshot()).books[0].cover).toMatchObject({ kind: 'provider', coverId: 45 });
     expect((await getSnapshot()).settings.autoFetchCovers).toBe(false);
     expect(await getCoverReviewEntries()).toEqual([]);
@@ -92,7 +92,7 @@ describe('device-local cover review', () => {
     const google: CoverReviewCandidate = { source: 'google-books', volumeId: 'gVolume12345', title: 'Saved Google option book', authors: ['Saved Author'], evidence: 'exact-title-author', publishedDate: '2019' };
     const entry = await unresolved(id, [option(), google]);
     expect(entry.candidates.map((row) => row.source)).toEqual(['open-library', 'google-books']);
-    expect(await approveCoverCandidate(id, { ...identity(entry), optionKey: 'google:gVolume12345' })).toEqual({ applied: true });
+    expect(await approveCoverCandidate(id, { ...identity(entry), optionKey: 'google:gVolume12345' })).toMatchObject({ applied: true });
     expect((await getSnapshot()).books[0].cover).toMatchObject({ kind: 'google', volumeId: 'gVolume12345' });
     // The choice travels in backups and comes back on import.
     const exported = await exportBackup();
@@ -154,7 +154,7 @@ describe('device-local cover review', () => {
     expect(replacement.decision).toBe('pending');
     expect(replacement.attemptId).not.toBe(entry.attemptId);
     expect(await approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' })).toEqual({ applied: false });
-    expect(await approveCoverCandidate(id, { ...identity(replacement), optionKey: 'ol:46' })).toEqual({ applied: true });
+    expect(await approveCoverCandidate(id, { ...identity(replacement), optionKey: 'ol:46' })).toMatchObject({ applied: true });
   });
 
   it('drops stale cached options but leaves edited existing books findable, and skips against the current saved identity', async () => {
@@ -258,7 +258,7 @@ describe('device-local cover review', () => {
     expect(await approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' })).toEqual({ applied: false });
     expect((await getSnapshot()).books[0].cover).toEqual({ kind: 'provider', coverId: 41 });
     const corrected = await unresolved(id);
-    expect(await approveCoverCandidate(id, { ...identity(corrected), optionKey: 'ol:45' })).toEqual({ applied: true });
+    expect(await approveCoverCandidate(id, { ...identity(corrected), optionKey: 'ol:45' })).toMatchObject({ applied: true });
     expect((await getSnapshot()).books[0].cover).toMatchObject({ kind: 'provider', coverId: 45 });
   });
 
@@ -362,4 +362,42 @@ describe('strict operational cover-review validation', () => {
     expect(await db.entity('coverStates').count()).toBe(0);
     expect((await getCoverReviewEntries())[0]).toEqual(entry);
   }, 30_000);
+  it('undoes an approval: the earlier cover returns and the book is back in review with the same options', async () => {
+    await permitted();
+    const id = await addBook({ title: 'The Undo Invented Book', authors: ['Fictional Writer'] });
+    const entry = await unresolved(id, [option(45), option(46)]);
+    const approved = await approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:46' });
+    expect(approved.applied).toBe(true);
+    expect((await getSnapshot()).books[0].cover).toMatchObject({ kind: 'provider', coverId: 46 });
+    expect(await undoCoverApproval(approved.undo!)).toEqual({ applied: true });
+    expect((await getSnapshot()).books[0].cover?.kind).toBe('none');
+    const back = (await getCoverReviewEntries()).find((row) => row.target.workId === id)!;
+    expect(back.candidates.map((row) => (row as OpenLibraryCoverCandidate).coverId)).toEqual([45, 46]);
+    // The book can be approved again, and the same undo cannot run twice.
+    expect(await undoCoverApproval(approved.undo!)).toEqual({ applied: false });
+    expect((await approveCoverCandidate(id, { ...identity(back), optionKey: 'ol:45' })).applied).toBe(true);
+    expect((await getSnapshot()).books[0].cover).toMatchObject({ kind: 'provider', coverId: 45 });
+  });
+  it('refuses an undo after anything else changed the cover, and never removes a photo', async () => {
+    await permitted();
+    const id = await addBook({ title: 'The Photo After Approval', authors: ['Fictional Writer'] });
+    const entry = await unresolved(id);
+    const approved = await approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:45' });
+    const revision = (await target(id)).coverRevision;
+    await saveUploadedCover(id, await preparedPhoto(), { expectedCoverRevision: revision });
+    expect(await undoCoverApproval(approved.undo!)).toEqual({ applied: false });
+    expect((await getSnapshot()).books[0].cover?.kind).toBe('uploaded');
+  });
+  it('restores an earlier Google Books choice when an Open Library approval is undone', async () => {
+    await permitted();
+    const id = await addBook({ title: 'The Google Then Library Book', authors: ['Fictional Writer'] });
+    const google: CoverReviewCandidate = { source: 'google-books', volumeId: 'inventedVol1', title: 'The Google Then Library Book', authors: ['Fictional Writer'], evidence: 'exact-title-author' };
+    let entry = await unresolved(id, [google]);
+    expect((await approveCoverCandidate(id, { ...identity(entry), optionKey: 'google:inventedVol1' })).applied).toBe(true);
+    entry = await unresolved(id, [option(47)]);
+    const approved = await approveCoverCandidate(id, { ...identity(entry), optionKey: 'ol:47' });
+    expect((await getSnapshot()).books[0].cover).toMatchObject({ kind: 'provider', coverId: 47 });
+    expect((await undoCoverApproval(approved.undo!)).applied).toBe(true);
+    expect((await getSnapshot()).books[0].cover).toMatchObject({ kind: 'google', volumeId: 'inventedVol1' });
+  });
 });

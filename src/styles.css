@@ -653,6 +653,25 @@ details[open] > summary { margin-bottom: 8px; }
 .cover-review-evidence { font-size: 12px; color: var(--muted); }
 .cover-review-candidate .small-print { font-size: 11px; }
 .cover-review-candidate .primary-button { margin-top: auto; width: 100%; white-space: normal; }
+/* Keyboard review: hints, the current book, the picked option and the best guess. */
+.cover-review-keys { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 10px; font-size: 12px; color: var(--muted); }
+.cover-review-keys kbd,
+.cover-review-book kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font: 11px/16px ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center; color: var(--text); }
+.cover-review-book button kbd { margin-left: 6px; }
+.cover-review-book { scroll-margin: 16px; }
+.cover-review-book:focus { outline: none; }
+.cover-review-book.is-current { box-shadow: inset 3px 0 0 var(--accent); padding-left: 12px; }
+.cover-review-book.is-current:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cover-review-candidate { position: relative; }
+.cover-review-candidate.is-chosen > .book-cover { outline: 3px solid var(--accent); outline-offset: 2px; }
+.cover-review-option-key { position: absolute; top: 4px; left: 4px; z-index: 1; }
+.cover-review-guess { font-size: 11px; color: var(--muted); }
+.cover-review-guess strong { display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.cover-review-confirm { margin-bottom: 12px; }
+.cover-review-confirm ul { margin: 8px 0 12px 18px; font-size: 13px; }
+.cover-review-status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 12px; }
+.cover-review-status-row .cover-review-status { margin-bottom: 0; }
+@media (hover: none) and (pointer: coarse) { .cover-review-keys, .cover-review-option-key, .cover-review-book button kbd { display: none; } }
 .cover-review-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 
 /* ---------- Responsive ---------- */
