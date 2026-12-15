@@ -1,7 +1,7 @@
 import { parseCsv } from '../csv';
 import type { ExternalBook, ParsedLibraryFile } from '../library-import';
 import { assert } from '../validation';
-import { looksLikeZip } from '../zip';
+import { findEntry, looksLikeZip, openZip, readText } from '../zip';
 import { parseEpub, type CoverPreparer } from './epub';
 import { isGoodreadsCsv, parseGoodreads } from './goodreads';
 
@@ -14,6 +14,16 @@ export const ACCEPTED_LIBRARY_FILES = 'Supported files: a Goodreads library expo
 export interface LibraryInputFile { name: string; blob: Blob; }
 export interface ReadLibraryOptions { prepareCover?: CoverPreparer; }
 
+/** An EPUB is a ZIP whose first entry, mimetype, says so; the file name is not trusted. */
+async function isEpubArchive(blob: Blob): Promise<boolean> {
+  if (!await looksLikeZip(blob)) return false;
+  try {
+    const archive = await openZip(blob);
+    const mimetype = findEntry(archive, 'mimetype');
+    return Boolean(mimetype && (await readText(archive, mimetype, 100)).trim() === 'application/epub+zip');
+  } catch { return false; }
+}
+
 export async function readLibraryFiles(files: LibraryInputFile[], options: ReadLibraryOptions = {}): Promise<ParsedLibraryFile[]> {
   assert(files.length <= LIBRARY_FILE_COUNT_LIMIT, `Choose at most ${LIBRARY_FILE_COUNT_LIMIT.toLocaleString()} files at a time.`);
   const parsed: ParsedLibraryFile[] = [];
@@ -21,7 +31,7 @@ export async function readLibraryFiles(files: LibraryInputFile[], options: ReadL
   let epubFiles = 0;
   for (const file of files) {
     assert(file.blob.size <= LIBRARY_FILE_LIMIT_BYTES, `${file.name} is larger than the ${LIBRARY_FILE_LIMIT_BYTES / 1024 / 1024} MiB import limit.`);
-    if (/\.epub$/i.test(file.name) || (await looksLikeZip(file.blob) && !/\.zip$/i.test(file.name))) {
+    if (/\.epub$/i.test(file.name) || await isEpubArchive(file.blob)) {
       epubFiles++;
       const result = await parseEpub(file.name, file.blob, options.prepareCover);
       if (result.book) epubBooks.push(result.book);

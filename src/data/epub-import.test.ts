@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { LibraryImportPreview } from '../domain/types';
 import { db } from './db';
 import { addBook, getSnapshot } from './library';
-import { commitImport, exportBackup, previewLibraryImport } from './backup';
+import { cancelImport, commitImport, exportBackup, previewLibraryImport } from './backup';
+import { saveUploadedCover } from './covers';
 import { parseBackup } from './backup-validation';
 import { parseEpub } from './importers/epub';
 import { exampleCoverJpeg } from './cover-test-fixtures';
@@ -27,22 +28,45 @@ describe('EPUB reading', () => {
       key: 'epub:isbn:9798000000045', title: 'The Lantern Cartographer', authors: ['Mira Okonkwo-Hale'], isbns: ['9798000000045'], format: 'digital',
       metadata: { language: 'en', publisher: 'Invented Harbour Press & Sons', publishedDate: '2021-04-01', description: 'An invented sea story.', subjects: ['Invented maps'] },
     });
-    expect(result.book?.cover).toMatchObject({ mime: 'image/jpeg', width: 32, height: 48 });
+    expect(typeof result.book?.cover).toBe('function');
+    expect(await (result.book?.cover as () => Promise<unknown>)()).toMatchObject({ mime: 'image/jpeg', width: 32, height: 48 });
   });
 
   it('reads an EPUB 2 package with opf:role creators, a UUID identifier, CDATA and a meta cover', async () => {
     const { name, blob } = epub('small-weather.epub');
     const result = await parseEpub(name, blob, prepareCover);
     expect(result.book).toMatchObject({ key: 'epub:id:urn:uuid:3f1d2c4b-0000-4000-8000-00000000e2b2', title: 'Small Weather, Large Rooms', authors: ['Lio Brandt'], isbns: [], metadata: { language: 'de' } });
-    expect(result.book?.cover?.mime).toBe('image/jpeg');
+    expect(await (result.book?.cover as () => Promise<{ mime: string }>)()).toMatchObject({ mime: 'image/jpeg' });
   });
 
   it('skips files that are not EPUBs and leaves out covers it cannot prepare', async () => {
     expect((await parseEpub('notes.epub', new Blob(['not a zip']))).warning).toContain('not a readable EPUB');
-    const { name, blob } = epub('small-weather.epub');
-    const result = await parseEpub(name, blob, async () => { throw new Error('decode failed'); });
-    expect(result.book?.cover).toBeUndefined();
-    expect(result.warning).toContain('could not be read');
+    const failing = await previewLibraryImport([epub('small-weather.epub')], { prepareCover: async () => { throw new Error('decode failed'); } }) as LibraryImportPreview;
+    expect(failing.counts.added).toBe(1);
+    expect(failing.warnings).toContain('1 embedded cover could not be read and was left out.');
+    cancelImport(failing.token);
+    await expect(previewLibraryImport([{ name: 'a.epub', blob: new Blob(['x']) }, { name: 'b.epub', blob: new Blob(['y']) }]))
+      .rejects.toThrow('No books were found in the chosen files. a.epub is not a readable EPUB and was skipped. b.epub is not a readable EPUB and was skipped.');
+  });
+
+  it('prepares covers only for books that will get one, once per file', async () => {
+    let prepared = 0;
+    const counting = async (image: Blob) => { prepared++; return prepareCover(image); };
+    const files = [epub('lantern-cartographer.epub'), epub('small-weather.epub')];
+    await addBook({ title: 'The Lantern Cartographer', authors: ['Mira Okonkwo-Hale'] });
+    const lantern = (await getSnapshot()).books[0];
+    await saveUploadedCover(lantern.id, { jpeg: new Blob([(await exampleCoverJpeg()).buffer as ArrayBuffer], { type: 'image/jpeg' }) }, { expectedCoverRevision: null });
+    const first = await previewLibraryImport(files, { prepareCover: counting });
+    expect(prepared).toBe(1);
+    cancelImport(first.token);
+    // The same chosen files staged again, as "Download a pre-import backup" does, reuse the prepared cover.
+    const again = await previewLibraryImport(files, { prepareCover: counting });
+    expect(prepared).toBe(1);
+    cancelImport(again.token);
+  });
+
+  it('keeps text and inline elements in document order', () => {
+    expect(textOf(findAll(parseXml('<a><b>inner</b> outer <i>tail</i></a>'), 'a')[0])).toBe('inner outer tail');
   });
 
   it('reads stored and deflated ZIP entries and decodes XML entities without resolving anything external', async () => {

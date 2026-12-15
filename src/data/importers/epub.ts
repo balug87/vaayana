@@ -7,6 +7,8 @@ import { findEntry, openZip, readEntry, readText } from '../zip';
 /** Turns any picture into a small, metadata-free JPEG. The browser passes its canvas normaliser. */
 export type CoverPreparer = (image: Blob) => Promise<Blob>;
 export interface EpubResult { book?: ExternalBook; warning?: string; }
+/** Prepared covers per chosen file, so "Download a pre-import backup" and re-staging do not decode again. */
+const preparedCovers = new WeakMap<Blob, Promise<UploadedCover | undefined>>();
 
 const AUTHOR_ROLES = new Set(['aut', 'author']);
 const plain = (value: string) => value.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -57,8 +59,10 @@ export async function parseEpub(name: string, blob: Blob, prepare?: CoverPrepare
     if (target && property) refinements.set(target, { ...refinements.get(target), [property]: textOf(meta) });
   }
   const dc = (element: string) => findAll(metadata, element);
+  const first = (element: string) => { const found = dc(element)[0]; return found ? textOf(found) : ''; };
   const titles = dc('title');
-  const title = textOf(titles.find((item) => refinements.get(item.attributes.id ?? '')?.['title-type'] === 'main') ?? titles[0] ?? { name: '', attributes: {}, children: [], text: '' });
+  const mainTitle = titles.find((item) => refinements.get(item.attributes.id ?? '')?.['title-type'] === 'main') ?? titles[0];
+  const title = mainTitle ? textOf(mainTitle) : '';
   if (!title) return { warning: `${name} has no title and was skipped.` };
   const creators = dc('creator').filter((creator) => {
     const role = (creator.attributes.role ?? refinements.get(creator.attributes.id ?? '')?.role ?? '').toLowerCase();
@@ -73,21 +77,22 @@ export async function parseEpub(name: string, blob: Blob, prepare?: CoverPrepare
     return isbn ? [isbn] : [];
   }))];
   const uniqueId = identifiers.find((identifier) => identifier.attributes.id && identifier.attributes.id === opf.children[0]?.attributes['unique-identifier']) ?? identifiers[0];
-  const language = textOf(dc('language')[0] ?? { name: '', attributes: {}, children: [], text: '' });
-  const publisher = textOf(dc('publisher')[0] ?? { name: '', attributes: {}, children: [], text: '' });
-  const date = textOf(dc('date')[0] ?? { name: '', attributes: {}, children: [], text: '' }).slice(0, 10);
-  const description = plain(textOf(dc('description')[0] ?? { name: '', attributes: {}, children: [], text: '' }));
+  const language = first('language');
+  const publisher = first('publisher');
+  const date = first('date').slice(0, 10);
+  const description = plain(first('description'));
   const subjects = dc('subject').map(textOf).filter(Boolean).slice(0, 50);
   const manifest = findAll(opf, 'item');
-  let cover: UploadedCover | undefined, warning: string | undefined;
+  // The picture is decoded only if staging decides this book gets it, and at most once per chosen file.
   const href = coverPath(metadata, manifest);
-  if (href) {
-    try { cover = await coverFrom(archive, resolve(packagePath, href), prepare); }
-    catch { warning = `The cover in ${name} could not be read, so it was left out.`; }
-  }
+  const coverAt = href && prepare ? resolve(packagePath, href) : undefined;
+  const cover = coverAt ? () => {
+    let pending = preparedCovers.get(blob);
+    if (!pending) { pending = coverFrom(archive, coverAt, prepare); preparedCovers.set(blob, pending); }
+    return pending;
+  } : undefined;
   const key = isbns[0] ? `epub:isbn:${isbns[0]}` : uniqueId && textOf(uniqueId) ? `epub:id:${textOf(uniqueId)}` : `epub:title:${titleKey(title)}|${creators.join(';')}`;
   return {
-    warning,
     book: {
       key, title, authors: creators, isbns, format: 'digital', ...(cover ? { cover } : {}),
       metadata: {

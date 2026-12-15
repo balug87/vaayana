@@ -68,7 +68,7 @@ test('an unrecognised spreadsheet is rejected without a preview', async ({ page 
 test('several EPUB files import together, each with its embedded cover prepared like an uploaded photo', async ({ page }) => {
   await page.goto('./');
   await navigate(page, 'Settings');
-  await page.getByLabel('Import reading library files', { exact: true }).setInputFiles([epub('lantern-cartographer.epub'), epub('small-weather.epub')]);
+  await page.getByLabel('Import from Goodreads or EPUB', { exact: true }).setInputFiles([epub('lantern-cartographer.epub'), epub('small-weather.epub')]);
   await expect(page.getByText('2 EPUB files', { exact: true })).toBeVisible();
   await expect(page.locator('.import-counts')).toContainText('2new books');
   await commit(page);
