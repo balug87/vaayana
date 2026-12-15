@@ -236,12 +236,19 @@ choose several files at once; nothing is written before you review the preview.
   A holding is added only when `Owned Copies` is above zero, using `Binding` for
   the format.
 
-Matching, in order: a shared ISBN, ASIN or Goodreads ID; otherwise the same main
-title (ignoring subtitles, series notes and leading articles) with at least one
-shared author surname. A match adds the new format, identifiers, rating and
-missing reading history to the existing book. Your edits, notes and any reading
-history you recorded are kept. A same-title entry with a missing author is a
-decision in the preview and is skipped unless you choose to add it.
+Matching, in order: a shared ISBN, ASIN or Goodreads ID; otherwise the same full
+title (including any subtitle, but ignoring bracketed series notes, genre-only
+subtitles such as ": A Novel", leading articles, accents and punctuation) with at
+least one shared author surname. Different volumes such as "Notebooks: 1935-1942"
+and "Notebooks: 1942-1951" stay separate. When only one side has a subtitle
+("Notebooks" and "Notebooks: 1935-1942") the preview asks, and skips the entry
+unless you choose to add it to the existing book. A match adds the new format,
+identifiers, rating and missing reading history to the existing book. Your edits,
+notes and any reading history you recorded are kept, and a format, rating, note or
+tag you removed after an earlier import stays removed. A newer export can move a
+book forward (Reading to Finished) when only imports wrote its history. A
+same-title entry with a missing author is a decision in the preview and is skipped
+unless you choose to add it.
 
 ## Common errors
 

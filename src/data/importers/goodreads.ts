@@ -24,7 +24,7 @@ const authorFromLastFirst = (value: string) => { const [last, first] = value.spl
 
 export function parseGoodreads(table: CsvTable, fileName: string): ParsedLibraryFile {
   const books: ExternalBook[] = [];
-  let skipped = 0, rereads = 0;
+  let skipped = 0, rereads = 0, customShelves = 0;
   for (const row of table.rows) {
     const title = cell(table, row, 'Title');
     const id = cell(table, row, 'Book Id');
@@ -33,6 +33,7 @@ export function parseGoodreads(table: CsvTable, fileName: string): ParsedLibrary
     const authors = [primary, ...splitNames(cell(table, row, 'Additional Authors'))].filter(Boolean);
     const exclusive = cell(table, row, 'Exclusive Shelf') || 'to-read';
     const status = shelfStatus(exclusive);
+    if (!EXCLUSIVE[exclusive.toLocaleLowerCase()] && status === 'to-read') customShelves++;
     const dateRead = importDate(cell(table, row, 'Date Read'));
     const dateAdded = importDate(cell(table, row, 'Date Added'));
     const dateStarted = importDate(cell(table, row, 'Date Started'));
@@ -67,5 +68,6 @@ export function parseGoodreads(table: CsvTable, fileName: string): ParsedLibrary
   const warnings: string[] = [];
   if (skipped) warnings.push(`${skipped} Goodreads ${skipped === 1 ? 'row has' : 'rows have'} no title or book ID and will be skipped.`);
   if (rereads) warnings.push(`${rereads} Goodreads ${rereads === 1 ? 'book was' : 'books were'} read more than once. Goodreads exports only the latest read date, so one finished read is imported for each.`);
+  if (customShelves) warnings.push(`${customShelves} Goodreads ${customShelves === 1 ? 'book is' : 'books are'} on a custom shelf Vaayana does not recognise as a reading status, so ${customShelves === 1 ? 'it starts' : 'they start'} as To read. The shelf is kept as a tag.`);
   return { file: { name: fileName, source: 'goodreads', description: 'Goodreads library export', rows: table.rows.length }, books, warnings };
 }

@@ -206,6 +206,8 @@ export interface ImportConflict {
   catalogEntryIndex?: number;
   /** Library imports: the incoming title the decision is about. */
   entryTitle?: string;
+  /** Library imports: choosing the import adds this entry to the named existing book instead of a new one. */
+  mergeInto?: string;
 }
 export interface CatalogImportOptions { status?: 'to-read' | 'wishlist'; formats?: BookFormat[]; }
 export interface ImportPreviewBase {

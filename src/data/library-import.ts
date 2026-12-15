@@ -36,16 +36,26 @@ export interface StagedPut { table: EntityTable; row: EntityMap[EntityTable]; co
 export interface StagedLibraryImport { preview: LibraryImportPreview; puts: StagedPut[]; document: BackupDocument; }
 
 const fold = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').normalize('NFKC').toLocaleLowerCase();
-/**
- * Matching key for a title: subtitles after a colon, bracketed series notes such as
- * "(The Example Series, #2)" or "(Example Saga Book 2)", leading articles and punctuation are ignored.
- */
-export function titleKey(title: string): string {
-  const full = fold(title).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const main = fold(title).replace(/\s*[([{][^)\]}]*[)\]}]/g, ' ').split(/\s[-–—]\s|:/)[0]
-    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/^(the|a|an) /, '');
-  return main || full;
+const words = (value: string) => value.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** Subtitles that only describe the genre, as stores add them ("Title: A Novel"), say nothing about which book it is. */
+const GENERIC_SUBTITLE = /^(a |an )?(novel|novella|memoir|thriller|mystery|romance|story|stories|short stories|novel in stories|true story|fantasy|biography|history)( of suspense)?$/;
+function titleParts(title: string): { full: string; main: string } {
+  const bare = fold(title).replace(/\s*[([{][^)\]}]*[)\]}]/g, ' ');
+  const [head, ...rest] = bare.split(/\s[-–—]\s|:/);
+  const main = words(head).replace(/^(the|a|an) /, '');
+  const subtitle = words(rest.join(' '));
+  const full = subtitle && !GENERIC_SUBTITLE.test(subtitle) ? `${main} ${subtitle}`.trim() : main;
+  const fallback = words(fold(title));
+  return { full: full || fallback, main: main || fallback };
 }
+/**
+ * Matching key for a title: the whole title including its subtitle, so "Notebooks: 1935-1942" and
+ * "Notebooks: 1942-1951" stay apart. Bracketed series notes such as "(The Example Series, #2)",
+ * genre-only subtitles such as ": A Novel", leading articles, accents and punctuation are ignored.
+ */
+export const titleKey = (title: string): string => titleParts(title).full;
+/** The title before any subtitle. Used only to suggest a possible match, never to merge on its own. */
+export const mainTitleKey = (title: string): string => titleParts(title).main;
 /** Matching keys for people: the family name, accepting both "First Last" and "Last, First". */
 export function authorKeys(authors: string[]): Set<string> {
   const keys = new Set<string>();
@@ -89,9 +99,11 @@ export const splitNames = (value: string | undefined): string[] => (value ?? '')
 
 interface EditionState { formats: Set<BookFormat>; schemes: Set<IdentifierScheme>; }
 interface WorkState {
-  workId: ID; title: string; authors: string[]; titleKey: string; authorKeys: Set<string>; isNew: boolean;
+  workId: ID; title: string; authors: string[]; titleKey: string; mainKey: string; authorKeys: Set<string>; isNew: boolean;
   preferredEditionId: ID; editions: Map<ID, EditionState>; formats: Set<BookFormat>;
   latestCycle?: ReadingCycle; latestCycleSessions: number; finishedDays: Set<string>;
+  /** The latest cycle was written only by earlier imports, so a newer export may move it forward. */
+  latestCycleImported: boolean;
   importCycleId?: ID; hasRating: boolean; hasNotes: boolean; hasCover: boolean; tagIds: Set<ID>;
 }
 type Outcome = 'added' | 'updated' | 'unchanged' | 'merged-new' | 'conflict';
@@ -161,11 +173,24 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
   const provider = new Map(local.metadataSnapshots.map((row) => [row.editionId, row.candidate]));
   const states = new Map<ID, WorkState>();
   const byTitle = new Map<string, WorkState[]>();
+  const byMainTitle = new Map<string, WorkState[]>();
   const byIdentifier = new Map<string, { workId: ID; editionId: ID }>();
   const register = (state: WorkState) => {
     states.set(state.workId, state);
     byTitle.set(state.titleKey, [...(byTitle.get(state.titleKey) ?? []), state]);
+    byMainTitle.set(state.mainKey, [...(byMainTitle.get(state.mainKey) ?? []), state]);
   };
+  const eventsByCycle = new Map<ID, EntityMap['statusEvents'][]>();
+  for (const row of local.statusEvents) eventsByCycle.set(row.cycleId, [...(eventsByCycle.get(row.cycleId) ?? []), row]);
+  const importedOnly = async (cycle: ReadingCycle) => {
+    const events = eventsByCycle.get(cycle.id) ?? [];
+    if (!events.length) return false;
+    for (const event of events) if (event.id !== await stableId('library-status-v1', `${cycle.id}:${event.status}`)) return false;
+    return true;
+  };
+  // Anything you deleted after an earlier import stays deleted: stable IDs make it recognisable.
+  const removed = new Set(local.tombstones.map((row) => row.entityId));
+  let keptRemoved = 0;
   const newest = (cycles: ReadingCycle[]) => [...cycles].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   for (const work of local.works) {
     const editions = local.editions.filter((row) => row.workId === work.id);
@@ -177,7 +202,7 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
     const cycles = local.readingCycles.filter((row) => row.workId === work.id);
     const latestCycle = newest(cycles);
     register({
-      workId: work.id, title, authors, titleKey: titleKey(title), authorKeys: authorKeys(authors), isNew: false, preferredEditionId: preferred.id,
+      workId: work.id, title, authors, titleKey: titleKey(title), mainKey: mainTitleKey(title), authorKeys: authorKeys(authors), isNew: false, preferredEditionId: preferred.id,
       editions: new Map(editions.map((edition) => [edition.id, {
         formats: new Set(holdings.filter((row) => row.editionId === edition.id).map((row) => row.format)),
         schemes: new Set(local.identifiers.filter((row) => row.entityId === edition.id).map((row) => row.scheme)),
@@ -185,9 +210,11 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
       formats: new Set(holdings.map((row) => row.format)), latestCycle,
       latestCycleSessions: latestCycle ? local.sessions.filter((row) => row.cycleId === latestCycle.id).length : 0,
       finishedDays: new Set(cycles.flatMap((row) => row.finishedAt ? [row.finishedAt.slice(0, 10)] : [])),
+      latestCycleImported: latestCycle ? await importedOnly(latestCycle) : false,
       hasRating: local.personalRatings.some((row) => row.workId === work.id), hasNotes: local.notes.some((row) => row.workId === work.id),
       hasCover: local.coverStates.some((row) => row.workId === work.id),
-      tagIds: new Set(local.tagAssignments.filter((row) => row.workId === work.id && row.state === 'accepted').map((row) => row.tagId)),
+      // Any existing pair counts, so a tag you removed (a rejected assignment) is never added again.
+      tagIds: new Set(local.tagAssignments.filter((row) => row.workId === work.id).map((row) => row.tagId)),
     });
   }
   for (const row of local.identifiers) {
@@ -210,15 +237,19 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
     let id = tagsByName.get(fold(normalizedName).trim());
     while (id && redirects.has(id)) id = redirects.get(id);
     if (id || !allowCreate) return id;
-    const tag = { ...stamp({ name, normalizedName, kind: 'context' as const, aliases: [], archived: false, pinned: true }), id: await stableId('library-tag-v1', normalizedName) };
+    // Shelves can number in the dozens, so they are not pinned to the top of your tag list.
+    const tag = { ...stamp({ name, normalizedName, kind: 'context' as const, aliases: [], archived: false, pinned: false }), id: await stableId('library-tag-v1', normalizedName) };
     put('tags', tag); tagsByName.set(fold(normalizedName).trim(), tag.id);
     return tag.id;
   };
 
   /** Adds everything this book proves to a work, never replacing local edits or newer reading history. */
-  const merge = async (state: WorkState, book: ExternalBook, matchedEditionId: ID | undefined, conflictId?: string): Promise<boolean> => {
+  const merge = async (state: WorkState, book: ExternalBook, matchedEditionId: ID | undefined, conflictId?: string, restoring = false): Promise<boolean> => {
     let changed = false;
-    const add = (table: EntityTable, row: EntityMap[EntityTable]) => { put(table, row, conflictId); changed = true; };
+    const add = (table: EntityTable, row: EntityMap[EntityTable]) => {
+      if (removed.has(row.id) && !restoring) { keptRemoved++; return; }
+      put(table, row, conflictId); changed = true;
+    };
     let editionId = matchedEditionId;
     if (!editionId && book.format) editionId = [...state.editions].find(([, edition]) => edition.formats.has(book.format!))?.[0];
     if (!editionId && book.format && !state.editions.get(state.preferredEditionId)?.formats.size) editionId = state.preferredEditionId;
@@ -245,7 +276,17 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
       const latest = state.latestCycle;
       const fresh = !latest || (['to-read', 'wishlist'].includes(latest.status) && !latest.finishedAt && state.latestCycleSessions === 0);
       const anotherFinish = latest?.status === 'finished' && reading.status === 'finished' && reading.finishedAt && !state.finishedDays.has(reading.finishedAt.slice(0, 10));
-      if (!state.importCycleId && (fresh || anotherFinish)) {
+      const rank = (status: ReadingStatus) => ({ wishlist: 0, 'to-read': 0, reading: 1, paused: 1, abandoned: 2, finished: 2 })[status];
+      // A newer export moving a book on (Reading to Finished) updates the history earlier imports wrote, never yours.
+      const advance = latest && state.latestCycleImported && !latest.finishedAt && rank(reading.status) > rank(latest.status);
+      if (!state.importCycleId && advance) {
+        const cycle = stamp({ ...latest, status: reading.status, ...(reading.finishedAt ? { finishedAt: reading.finishedAt } : {}) }, latest) as ReadingCycle;
+        add('readingCycles', cycle);
+        add('statusEvents', { ...stamp({ workId: state.workId, cycleId: cycle.id, status: reading.status, occurredAt: reading.finishedAt ?? reading.startedAt ?? cycle.startedAt }),
+          id: await stableId('library-status-v1', `${cycle.id}:${reading.status}`) });
+        state.importCycleId = cycle.id; state.latestCycle = cycle;
+        if (reading.finishedAt) state.finishedDays.add(reading.finishedAt.slice(0, 10));
+      } else if (!state.importCycleId && (fresh || anotherFinish)) {
         const startedAt = reading.startedAt ?? reading.finishedAt ?? book.sessions?.[0]?.occurredAt ?? latest?.startedAt ?? new Date().toISOString();
         const fields = { workId: state.workId, editionId: state.preferredEditionId, startedAt, status: reading.status, ...(reading.finishedAt ? { finishedAt: reading.finishedAt } : {}) };
         const cycle: ReadingCycle = fresh && latest ? stamp({ ...latest, ...fields, editionId: latest.editionId }, latest) as ReadingCycle
@@ -262,13 +303,13 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
       for (const [index, session] of book.sessions.entries()) add('sessions', { ...stamp({ workId: state.workId, editionId: cycle.editionId, cycleId: cycle.id,
         occurredAt: session.occurredAt, pages: 0, minutes: session.minutes }), id: await stableId('library-session-v1', `${cycle.id}:${book.key}:${session.occurredAt}:${index}`) });
     }
-    if (book.rating && !state.hasRating) { add('personalRatings', stamp({ workId: state.workId, value: book.rating })); state.hasRating = true; }
-    if (book.notes && !state.hasNotes) { add('notes', stamp({ workId: state.workId, text: book.notes })); state.hasNotes = true; }
+    if (book.rating && !state.hasRating) { add('personalRatings', { ...stamp({ workId: state.workId, value: book.rating }), id: await stableId('library-rating-v1', state.workId) }); state.hasRating = true; }
+    if (book.notes && !state.hasNotes) { add('notes', { ...stamp({ workId: state.workId, text: book.notes }), id: await stableId('library-note-v1', state.workId) }); state.hasNotes = true; }
     if (book.cover && !state.hasCover) { add('coverStates', stamp({ workId: state.workId, uploaded: book.cover })); state.hasCover = true; }
     for (const shelf of book.shelves ?? []) {
       const tagId = await tagFor(shelf, !conflictId);
       if (!tagId || state.tagIds.has(tagId)) continue;
-      add('tagAssignments', stamp({ workId: state.workId, tagId, origin: 'user' as const, state: 'accepted' as const, pinned: true }));
+      add('tagAssignments', { ...stamp({ workId: state.workId, tagId, origin: 'user' as const, state: 'accepted' as const, pinned: true }), id: await stableId('library-tag-assignment-v1', `${state.workId}:${tagId}`) });
       state.tagIds.add(tagId);
     }
     return changed;
@@ -278,11 +319,11 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
     const reading = book.reading?.status === 'wishlist' ? 'wishlist' as const : 'to-read' as const;
     put('works', { ...stamp({ title: book.title, authors: book.authors, preferredEditionId: editionId, initialStatus: reading }), id: workId }, conflictId, restoreAncestors);
     put('editions', { ...stamp({ workId, metadata: { title: book.title, authors: book.authors, ...book.metadata } }), id: editionId }, conflictId, restoreAncestors);
-    const state: WorkState = { workId, title: book.title, authors: book.authors, titleKey: titleKey(book.title), authorKeys: authorKeys(book.authors), isNew: true,
+    const state: WorkState = { workId, title: book.title, authors: book.authors, titleKey: titleKey(book.title), mainKey: mainTitleKey(book.title), authorKeys: authorKeys(book.authors), isNew: true,
       preferredEditionId: editionId, editions: new Map([[editionId, { formats: new Set(), schemes: new Set() }]]), formats: new Set(),
-      latestCycleSessions: 0, finishedDays: new Set(), hasRating: false, hasNotes: false, hasCover: false, tagIds: new Set() };
+      latestCycleSessions: 0, finishedDays: new Set(), latestCycleImported: false, hasRating: false, hasNotes: false, hasCover: false, tagIds: new Set() };
     editionsById.set(editionId, { ...stamp({ workId, metadata: { title: book.title, authors: book.authors } }), id: editionId });
-    await merge(state, book, editionId, conflictId);
+    await merge(state, book, editionId, conflictId, Boolean(restoreAncestors?.length));
     return state;
   };
   const listMatch = (book: ExternalBook, state: WorkState, rule: LibraryMatchRule) => {
@@ -290,7 +331,7 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
     else preview.matchesTruncated = true;
   };
 
-  const deferred: { book: ExternalBook; candidates: WorkState[] }[] = [];
+  const deferred: { book: ExternalBook; candidates: WorkState[]; possible?: WorkState }[] = [];
   const outcomes: Outcome[] = [];
   for (const book of books) {
     let match: { state: WorkState; editionId?: ID; rule: LibraryMatchRule } | undefined;
@@ -314,13 +355,27 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
     }
     const keys = authorKeys(book.authors);
     if (candidates.length && (!keys.size || candidates.some((state) => !state.authorKeys.size))) { deferred.push({ book, candidates }); outcomes.push('conflict'); continue; }
+    // Same main title and author, but only one side has a subtitle ("Notebooks" and "Notebooks: 1935-1942"):
+    // it may be the same book or another volume, so the reader decides.
+    const incomingParts = titleParts(book.title);
+    const possible = keys.size ? (byMainTitle.get(incomingParts.main) ?? []).find((state) => overlaps(state.authorKeys, keys) &&
+      (incomingParts.full === incomingParts.main || state.titleKey === state.mainKey)) : undefined;
+    if (possible) { deferred.push({ book, candidates: [], possible }); outcomes.push('conflict'); continue; }
     const deletedRevisions = tombstones.get(workId);
     if (deletedRevisions) { deferred.push({ book, candidates: [] }); outcomes.push('conflict'); continue; }
     register(await create(book));
     outcomes.push('added');
   }
   // Decisions come last, so a skipped entry never owns a record that an automatic entry needs.
-  for (const { book, candidates } of deferred) {
+  for (const { book, candidates, possible } of deferred) {
+    if (possible) {
+      const conflictId = `merge:${await stableId('library-decision-v1', book.key)}`;
+      if (preview.conflicts.some((conflict) => conflict.id === conflictId)) continue;
+      preview.conflicts.push({ id: conflictId, table: 'works', entityId: possible.workId, kind: 'identity', defaultDecision: 'keep-local', entryTitle: book.title,
+        mergeInto: possible.title, description: `"${book.title}" has the same author and main title as "${possible.title}", but only one of them has a subtitle, so it may be another volume. Skip it, or add it to "${possible.title}".` });
+      await merge(possible, book, undefined, conflictId);
+      continue;
+    }
     const workId = await stableId('library-work-v1', book.key);
     const deletedRevisions = tombstones.get(workId);
     const conflictId = `works:${workId}`;
@@ -334,6 +389,7 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
     await create(book, conflictId, deletedRevisions);
   }
   for (const outcome of outcomes) if (outcome === 'added' || outcome === 'updated' || outcome === 'unchanged') preview.counts[outcome]++;
+  if (keptRemoved) preview.warnings.push(`${keptRemoved} ${keptRemoved === 1 ? 'record you removed' : 'records you removed'} after an earlier import (such as a format, rating or note) will stay removed.`);
   const merged = outcomes.filter((outcome) => outcome === 'merged-new').length;
   if (merged) preview.warnings.push(`${merged} ${merged === 1 ? 'entry describes' : 'entries describe'} a book that appears more than once in these files and will be combined into one book.`);
   return { preview, puts, document };

@@ -9,7 +9,7 @@ import { commitImport, exportBackup, previewImport, previewLibraryImport } from 
 import { parseBackup } from './backup-validation';
 import { parseCsv } from './csv';
 import { parseGoodreads } from './importers/goodreads';
-import { authorKeys, titleKey } from './library-import';
+import { authorKeys, mainTitleKey, titleKey } from './library-import';
 
 const goodreadsText = readFileSync(join(__dirname, 'fixtures', 'goodreads-library.csv'), 'utf8');
 const file = (text: string, name = 'goodreads_library_export.csv') => ({ name, blob: new Blob([text], { type: 'text/csv' }) });
@@ -29,9 +29,11 @@ describe('CSV reading', () => {
 });
 
 describe('matching keys', () => {
-  it('ignores subtitles, series notes, articles, accents and name order', () => {
+  it('keeps real subtitles but ignores series notes, genre-only subtitles, articles, accents and name order', () => {
     expect(titleKey('The Lantern Cartographer (Tidewater Chronicles, #1)')).toBe(titleKey('Lantern Cartographer: A Novel (Tidewater Chronicles Book 1)'));
-    expect(titleKey('Quiet Engines: A History of Small Machines')).toBe('quiet engines');
+    expect(titleKey('Quiet Engines: A History of Small Machines')).toBe('quiet engines a history of small machines');
+    expect(mainTitleKey('Quiet Engines: A History of Small Machines')).toBe('quiet engines');
+    expect(titleKey('Notebooks: 1935-1942')).not.toBe(titleKey('Notebooks: 1942-1951'));
     expect([...authorKeys(['Ferreira, Ana Lucía'])]).toEqual([...authorKeys(['Ana Lucia Ferreira'])]);
     expect(titleKey(':')).toBe('');
   });
@@ -163,6 +165,92 @@ describe('Goodreads library export', () => {
     const restore = await preview(newer + '9000009,Another Invented Afterword,Lio Brandt,"Brandt, Lio",,="",="",0,3,Fictional Folio,Paperback,,2026,2026,,2026/12/03,to-read,,to-read,,,,0,0\n');
     await commitImport(restore.token, { [restore.conflicts[0].id]: 'use-import' });
     expect((await byTitle('The Unfinished Orchard')).status).toBe('abandoned');
+  });
+
+  it('keeps different volumes with the same main title and author as separate books', async () => {
+    const volumes = readFileSync(join(__dirname, 'fixtures', 'goodreads-volumes.csv'), 'utf8');
+    const staged = await preview(volumes);
+    expect(staged.counts).toMatchObject({ added: 2, updated: 0 });
+    expect(staged.matches).toEqual([]);
+    expect(staged.warnings.some((warning) => warning.includes('more than once'))).toBe(false);
+    await commitImport(staged.token);
+    expect((await getSnapshot()).books.map((book) => book.title).sort()).toEqual(['Notebooks: 1935-1942', 'Notebooks: 1942-1951']);
+  });
+
+  it('never gives one volume another volume\'s reading history or rating', async () => {
+    const workId = await addBook({ title: 'Notebooks: 1935-1942', authors: ['Wren Halloway'], formats: ['physical'] });
+    const volumes = readFileSync(join(__dirname, 'fixtures', 'goodreads-volumes.csv'), 'utf8');
+    const staged = await preview(volumes);
+    expect(staged.counts).toMatchObject({ added: 1, updated: 1 });
+    await commitImport(staged.token);
+    const books = (await getSnapshot()).books;
+    expect(books).toHaveLength(2);
+    expect(books.find((book) => book.id === workId)).toMatchObject({ personalRating: 4, status: 'finished' });
+    expect(books.find((book) => book.title === 'Notebooks: 1942-1951')).toMatchObject({ personalRating: 5, status: 'finished' });
+    const cycles = (await getSnapshot()).readingCycles.filter((cycle) => cycle.workId === workId);
+    expect(cycles.map((cycle) => cycle.finishedAt)).toEqual(['2023-02-10T12:00:00.000Z']);
+  });
+
+  it('asks before adding a subtitled volume to a book saved without a subtitle, and skips it by default', async () => {
+    const workId = await addBook({ title: 'Notebooks', authors: ['Wren Halloway'] });
+    const volumes = readFileSync(join(__dirname, 'fixtures', 'goodreads-volumes.csv'), 'utf8');
+    const staged = await preview(volumes);
+    expect(staged.conflicts).toHaveLength(2);
+    expect(staged.conflicts[0]).toMatchObject({ entityId: workId, mergeInto: 'Notebooks', entryTitle: 'Notebooks: 1935-1942', defaultDecision: 'keep-local' });
+    await commitImport(staged.token);
+    expect((await getSnapshot()).books).toHaveLength(1);
+    expect((await getSnapshot()).books[0].personalRating).toBeUndefined();
+    await fresh();
+    const second = await addBook({ title: 'Notebooks', authors: ['Wren Halloway'] });
+    const again = await preview(volumes);
+    await commitImport(again.token, { [again.conflicts[0].id]: 'use-import' });
+    const books = (await getSnapshot()).books;
+    expect(books).toHaveLength(1);
+    expect(books[0]).toMatchObject({ id: second, title: 'Notebooks', personalRating: 4, status: 'finished', formats: ['physical'] });
+  });
+
+  it('a newer export moves a book on from Reading to Finished when only imports wrote its history', async () => {
+    await importAll();
+    expect((await byTitle('Salt and Static')).status).toBe('reading');
+    const finished = goodreadsText.replace('9000002,Salt and Static,Devan Ruiz,"Ruiz, Devan",,="",="",0,3.80,Made-Up Media,Kindle Edition,240,2025,2025,,2025/11/01,currently-reading,currently-reading (#2),currently-reading,',
+      '9000002,Salt and Static,Devan Ruiz,"Ruiz, Devan",,="",="",4,3.80,Made-Up Media,Kindle Edition,240,2025,2025,2025/12/05,2025/11/01,read,read (#2),read,');
+    expect(finished).not.toBe(goodreadsText);
+    const staged = await preview(finished);
+    expect(staged.counts).toMatchObject({ updated: 1, unchanged: 5 });
+    await commitImport(staged.token);
+    const salt = await byTitle('Salt and Static');
+    expect(salt).toMatchObject({ status: 'finished', personalRating: 4 });
+    const cycles = (await getSnapshot()).readingCycles.filter((cycle) => cycle.workId === salt.id);
+    expect(cycles).toHaveLength(1);
+    expect(cycles[0]).toMatchObject({ startedAt: '2025-11-01T12:00:00.000Z', finishedAt: '2025-12-05T12:00:00.000Z' });
+  });
+
+  it('a format, rating or note you removed after importing stays removed on the next import', async () => {
+    await importAll();
+    const lantern = await byTitle('The Lantern Cartographer (Tidewater Chronicles, #1)');
+    await updateBook(lantern.id, { formats: [], personalRating: null, notes: '' });
+    const newer = goodreadsText + '9000010,An Invented Coda,Lio Brandt,"Brandt, Lio",,="",="",0,3,Fictional Folio,Paperback,,2026,2026,,2026/12/04,to-read,,to-read,,,,0,0\n';
+    const staged = await preview(newer);
+    expect(staged.counts).toMatchObject({ added: 1, updated: 0, unchanged: 6 });
+    expect(staged.conflicts).toEqual([]);
+    expect(staged.warnings.some((warning) => warning.includes('will stay removed'))).toBe(true);
+    await commitImport(staged.token);
+    expect(await byTitle('The Lantern Cartographer (Tidewater Chronicles, #1)')).toMatchObject({ formats: [], notes: '' });
+    expect((await byTitle('The Lantern Cartographer (Tidewater Chronicles, #1)')).personalRating).toBeUndefined();
+  });
+
+  it('a shelf tag you removed is not added again and gets no second assignment row', async () => {
+    await importAll();
+    const lantern = await byTitle('The Lantern Cartographer (Tidewater Chronicles, #1)');
+    const kept = lantern.tags.filter((tag) => tag.name !== 'favorites').map((tag) => tag.id);
+    await updateBook(lantern.id, { tagIds: kept });
+    const newer = goodreadsText + '9000011,An Invented Encore,Lio Brandt,"Brandt, Lio",,="",="",0,3,Fictional Folio,Paperback,,2026,2026,,2026/12/05,to-read,,to-read,,,,0,0\n';
+    await commitImport((await preview(newer)).token);
+    const favorites = (await getSnapshot()).tags.find((tag) => tag.name === 'favorites')!;
+    expect(favorites.pinned).toBe(false);
+    const pair = (await db.entity('tagAssignments').toArray()).filter((row) => row.workId === lantern.id && row.tagId === favorites.id);
+    expect(pair.map((row) => row.state)).toEqual(['rejected']);
+    expect((await byTitle('The Lantern Cartographer (Tidewater Chronicles, #1)')).tags.map((tag) => tag.name)).toEqual(['sea-stories']);
   });
 
   it('rejects files it does not recognise without changing the library', async () => {
