@@ -204,6 +204,8 @@ export interface ImportConflict {
   description: string;
   defaultDecision: 'keep-local';
   catalogEntryIndex?: number;
+  /** Library imports: the incoming title the decision is about. */
+  entryTitle?: string;
 }
 export interface CatalogImportOptions { status?: 'to-read' | 'wishlist'; formats?: BookFormat[]; }
 export interface ImportPreviewBase {
@@ -222,7 +224,22 @@ export interface CatalogImportPreview extends ImportPreviewBase {
   source: CatalogSource;
   defaults: { status: 'to-read' | 'wishlist'; formats: BookFormat[] };
 }
-export type ImportPreview = BackupImportPreview | CatalogImportPreview;
+/** Reading-library exports Vaayana can read. */
+export type LibrarySourceKind = 'goodreads' | 'epub' | 'kindle' | 'audible';
+/** Why an incoming book was attached to a book that already exists. */
+export type LibraryMatchRule = 'isbn' | 'asin' | 'goodreads' | 'title-author';
+export interface LibraryImportMatch { incomingTitle: string; existingTitle: string; rule: LibraryMatchRule; sameImport: boolean; }
+export interface LibraryImportFile { name: string; source: LibrarySourceKind; description: string; rows: number; }
+export interface LibraryImportPreview extends ImportPreviewBase {
+  format: 'library-import';
+  files: LibraryImportFile[];
+  /** Books read from the files, before matching. */
+  total: number;
+  matches: LibraryImportMatch[];
+  /** True when more matches exist than are listed. */
+  matchesTruncated: boolean;
+}
+export type ImportPreview = BackupImportPreview | CatalogImportPreview | LibraryImportPreview;
 export type ImportDecisions = Record<string, 'keep-local' | 'use-import'>;
 
 export interface UploadedCover {

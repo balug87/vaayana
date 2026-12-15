@@ -221,6 +221,28 @@ but leaves the saved book available for a new explicit lookup; a new manual clai
 can reopen a skipped entry. A skipped in-flight manual request cannot save a late
 result. Review retention and skips do not enable any consent or alter import rules.
 
+## Reading library exports
+
+**Settings, Backup, Import from …** reads exports from other reading apps. You can
+choose several files at once; nothing is written before you review the preview.
+
+- **Goodreads**: the CSV from My Books, Import and export, Export library. Columns
+  used: `Book Id`, `Title`, `Author` (or `Author l-f`), `Additional Authors`, `ISBN`,
+  `ISBN13` (the `="..."` wrapping is removed), `My Rating`, `Publisher`,
+  `Number of Pages`, `Year Published`, `Date Read`, `Date Added`, `Bookshelves`,
+  `Exclusive Shelf`, `My Review`, `Private Notes`, `Read Count`, `Owned Copies`,
+  `Binding`. `read` becomes Finished with the read date, `currently-reading`
+  Reading, a shelf named like `did-not-finish` Abandoned. Other shelves become tags.
+  A holding is added only when `Owned Copies` is above zero, using `Binding` for
+  the format.
+
+Matching, in order: a shared ISBN, ASIN or Goodreads ID; otherwise the same main
+title (ignoring subtitles, series notes and leading articles) with at least one
+shared author surname. A match adds the new format, identifiers, rating and
+missing reading history to the existing book. Your edits, notes and any reading
+history you recorded are kept. A same-title entry with a missing author is a
+decision in the preview and is skipped unless you choose to add it.
+
 ## Common errors
 
 - **“Supported formats…”**: the root is neither a Vaayana backup nor an object

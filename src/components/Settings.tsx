@@ -17,6 +17,7 @@ export default function Settings({ snapshot, offline, notify, onSelectBook, onRe
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<ImportPreview>();
   const [importText, setImportText] = useState('');
+  const [importFiles, setImportFiles] = useState<repository.LibraryInputFile[]>();
   const [decisions, setDecisions] = useState<ImportDecisions>({});
   const [reviewed, setReviewed] = useState(false);
   const [modelConsent, setModelConsent] = useState(false);
@@ -65,12 +66,17 @@ export default function Settings({ snapshot, offline, notify, onSelectBook, onRe
   }
   function clearImport() {
     if (preview) repository.cancelImport(preview.token);
-    setPreview(undefined); setImportText(''); setDecisions({}); setReviewed(false);
+    setPreview(undefined); setImportText(''); setImportFiles(undefined); setDecisions({}); setReviewed(false);
   }
   async function stageImport(text: string, options?: CatalogImportOptions) {
     clearImport();
     const next = await repository.previewImport(text, options);
     setImportText(text); setPreview(next);
+  }
+  async function stageLibraryImport(files: repository.LibraryInputFile[]) {
+    clearImport();
+    const next = await repository.previewLibraryImport(files);
+    setImportFiles(files); setPreview(next);
   }
   async function exportFile() {
     const text = await repository.exportBackup();
@@ -78,7 +84,8 @@ export default function Settings({ snapshot, offline, notify, onSelectBook, onRe
     const url = URL.createObjectURL(blob); const link = document.createElement('a');
     link.href = url; link.download = `vaayana-backup-${new Date().toISOString().slice(0, 10)}.json`; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    if (preview && importText) await stageImport(importText, preview.format === 'book-catalog' ? preview.defaults : undefined);
+    if (preview && importFiles) await stageLibraryImport(importFiles);
+    else if (preview && importText) await stageImport(importText, preview.format === 'book-catalog' ? preview.defaults : undefined);
     notify('Backup download prepared. Check that the file was saved.');
   }
   async function readImport(file?: File) {
@@ -89,13 +96,18 @@ export default function Settings({ snapshot, offline, notify, onSelectBook, onRe
       await stageImport(await file.text());
     });
   }
+  async function readLibraryImport(list?: FileList | null) {
+    const files = [...(list ?? [])].map(file => ({ name: file.name, blob: file as Blob }));
+    if (!files.length) return;
+    await run(() => stageLibraryImport(files));
+  }
   const activeTags = snapshot.tags.filter(t => !t.archived);
   return <>
     <div className="page-heading"><div><h1>Settings</h1></div></div>
     <ErrorMessage message={error} />
     <div className="settings-layout"><div className="settings-main">
       <BookCoverSettings settings={settings} notify={notify} onSelectBook={onSelectBook} onReviewCovers={onReviewCovers} />
-      <section className="settings-card" id="backup"><div className="settings-title"><div><h2>Backup</h2><p>Your library lives only in this browser. Clearing browser data removes it.</p></div></div><p className="small-print">Last export: {settings.lastExportAt ? new Date(settings.lastExportAt).toLocaleString() : 'never'}. The file includes your notes and is not encrypted.</p><div className="inline-actions"><button className="primary-button" disabled={busy} onClick={() => void run(exportFile)}><Download size={17} /> Export backup</button><label className="secondary-button file-button"><Upload size={17} /> Import backup or catalog<input aria-label="Import backup or catalog" disabled={busy} type="file" accept=".json,application/json" onChange={e => { void readImport(e.target.files?.[0]); e.target.value = ''; }} /></label></div><details className="settings-more"><summary>Import formats and limits</summary><p className="small-print">JSON only · {repository.BACKUP_LIMITS.bytes / 1024 / 1024} MiB · {repository.BACKUP_LIMITS.records.toLocaleString()} records max. Backups merge; catalogs add books. Nothing is written before you review it.</p><ImportFormats /></details>
+      <section className="settings-card" id="backup"><div className="settings-title"><div><h2>Backup</h2><p>Your library lives only in this browser. Clearing browser data removes it.</p></div></div><p className="small-print">Last export: {settings.lastExportAt ? new Date(settings.lastExportAt).toLocaleString() : 'never'}. The file includes your notes and is not encrypted.</p><div className="inline-actions"><button className="primary-button" disabled={busy} onClick={() => void run(exportFile)}><Download size={17} /> Export backup</button><label className="secondary-button file-button"><Upload size={17} /> Import backup or catalog<input aria-label="Import backup or catalog" disabled={busy} type="file" accept=".json,application/json" onChange={e => { void readImport(e.target.files?.[0]); e.target.value = ''; }} /></label><label className="secondary-button file-button"><Upload size={17} /> Import from Goodreads<input aria-label="Import reading library files" disabled={busy} type="file" multiple accept={repository.LIBRARY_FILE_ACCEPT} onChange={e => { void readLibraryImport(e.target.files); e.target.value = ''; }} /></label></div><details className="settings-more"><summary>Import formats and limits</summary><p className="small-print">JSON only · {repository.BACKUP_LIMITS.bytes / 1024 / 1024} MiB · {repository.BACKUP_LIMITS.records.toLocaleString()} records max. Backups merge; catalogs add books. Nothing is written before you review it.</p><p className="small-print">{repository.ACCEPTED_LIBRARY_FILES} You can choose several files at once.</p><ImportFormats /></details>
         {preview && <ImportReview preview={preview} decisions={decisions} reviewed={reviewed} busy={busy}
           onDefaultsChange={options => void run(() => stageImport(importText, options))}
           onDecision={(id, decision) => { setDecisions({ ...decisions, [id]: decision }); setReviewed(false); }}
