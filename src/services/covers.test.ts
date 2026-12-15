@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MetadataClient } from './books';
-import { findCoverOptions, resolveCover } from './covers';
+import { findCoverOptions, parseCoverQuery, resolveCover } from './covers';
 import { setNetworkPreferences } from './network';
 const input = { title: 'The Imaginary Orchard', authors: ['Nora Example'] };
 const doc = { key: '/works/OL123W', title: input.title, author_name: input.authors, cover_i: 345 };
@@ -306,8 +306,70 @@ describe('Google Books review options', () => {
     expect(googleFetch).not.toHaveBeenCalled();
   });
 
+  it('searches Google Books by ISBN for an ISBN search, and marks those options', async () => {
+    googleFetch.mockResolvedValue(new Response(JSON.stringify({ items: [{ ...volume, volumeInfo: { ...volume.volumeInfo, title: 'Other Title' } }] })));
+    const result = await findCoverOptions(input, { client: empty(), query: { kind: 'isbn', isbn: '9780306406157' } });
+    expect(result.candidates).toEqual([expect.objectContaining({ source: 'google-books', evidence: 'isbn-match' })]);
+    expect(new URL(String(googleFetch.mock.calls[0][0])).searchParams.get('q')).toBe('isbn:9780306406157');
+  });
   it('adds Google options in a manual review too', async () => {
     googleFetch.mockResolvedValue(new Response(JSON.stringify({ items: [volume] })));
     expect(await findCoverOptions(input, { client: empty() })).toMatchObject({ candidates: [{ source: 'google-books' }] });
+  });
+});
+
+describe('search by ISBN, ASIN or text', () => {
+  // An invented edition record with a valid ISBN-13 (978-0-306-40615-7).
+  const isbn = '9780306406157';
+  const edition = { key: '/books/OL77M', title: 'The Imaginary Orchard (Pocket Edition)', isbn_13: [isbn], covers: [777], publish_date: '2011' };
+  it('reads ISBNs, ASINs and free text', () => {
+    expect(parseCoverQuery(' 978-0-306-40615-7 ')).toEqual({ kind: 'isbn', isbn });
+    expect(parseCoverQuery('0306406152')).toEqual({ kind: 'isbn', isbn });
+    expect(parseCoverQuery('ISBN: 0-306-40615-2')).toEqual({ kind: 'isbn', isbn });
+    expect(parseCoverQuery('b00inv3nt1')).toEqual({ kind: 'asin', asin: 'B00INV3NT1' });
+    expect(parseCoverQuery('ASIN B00INV3NT1')).toEqual({ kind: 'asin', asin: 'B00INV3NT1' });
+    expect(parseCoverQuery('9780306406158')).toEqual({ kind: 'text', text: '9780306406158' }); // Bad check digit: not an ISBN.
+    expect(parseCoverQuery('  Imaginary   Orchard Nora  ')).toEqual({ kind: 'text', text: 'Imaginary Orchard Nora' });
+    expect(parseCoverQuery('   ')).toBeUndefined();
+    expect((parseCoverQuery('x'.repeat(400)) as { text: string }).text).toHaveLength(300);
+  });
+  it('an ISBN search puts the edition with that ISBN first, then works found by the ISBN', async () => {
+    const options = routed(url => url.pathname === `/isbn/${isbn}.json` ? edition :
+      url.pathname === '/search.json' && url.searchParams.get('q') === `isbn:${isbn}` ? { numFound: 1, docs: [doc] } : undefined);
+    const result = await findCoverOptions(input, { ...options, query: { kind: 'isbn', isbn } });
+    expect(result.candidates).toEqual([
+      { source: 'open-library', coverId: 777, providerKey: '/books/OL77M', title: edition.title, authors: [], evidence: 'isbn-match', publishedDate: '2011' },
+      expect.objectContaining({ coverId: 345, evidence: 'exact-title-author' }),
+    ]);
+    expect(result.reason).toBe(`Results for ISBN ${isbn}. Compare the title, author, and edition before approving.`);
+    expect(options.fetcher).toHaveBeenCalledTimes(2);
+  });
+  it('ignores an ISBN record that does not list the ISBN or has no cover', async () => {
+    for (const wrong of [{ ...edition, isbn_13: ['9781234567897'] }, { ...edition, covers: [] }]) {
+      const options = routed(url => url.pathname === `/isbn/${isbn}.json` ? wrong : { numFound: 0, docs: [] });
+      expect((await findCoverOptions(input, { ...options, query: { kind: 'isbn', isbn } })).candidates).toEqual([]);
+    }
+  });
+  it('an ASIN search uses the Open Library Amazon ID index and marks the matches', async () => {
+    const options = routed(url => url.searchParams.get('q') === 'id_amazon:B00INV3NT1' ? { numFound: 1, docs: [{ ...doc, title: 'Another Title' }] } : undefined);
+    const result = await findCoverOptions(input, { ...options, query: { kind: 'asin', asin: 'B00INV3NT1' } });
+    expect(result.candidates).toEqual([expect.objectContaining({ coverId: 345, evidence: 'asin-match' })]);
+    expect(options.fetcher).toHaveBeenCalledOnce();
+  });
+  it('a text search sends the typed words, and says when nothing was found', async () => {
+    const options = routed(url => url.searchParams.get('q') === 'Orchard and Nora' ? { numFound: 0, docs: [] } : undefined);
+    const result = await findCoverOptions(input, { ...options, query: { kind: 'text', text: 'Orchard & Nora' } });
+    expect(result.candidates).toEqual([]);
+    expect(result.reason).toBe('No covers were found for “Orchard & Nora”. Try another search, or upload a photo.');
+  });
+  it('Find options with a saved ISBN shows that edition first and still searches title and author', async () => {
+    const options = routed(url => url.pathname === `/isbn/${isbn}.json` ? edition : url.pathname === '/search.json' ? { numFound: 1, docs: [doc] } : undefined);
+    const result = await findCoverOptions({ ...input, isbn: '0-306-40615-2' }, options);
+    expect(result.candidates?.map(candidate => candidate.evidence)).toEqual(['isbn-match', 'exact-title-author']);
+  });
+  it('an automatic lookup never applies a typed search', async () => {
+    const options = routed(() => ({ numFound: 0, docs: [] }));
+    expect(await resolveCover(input, { ...options, query: { kind: 'isbn', isbn } })).toMatchObject({ status: 'no-match' });
+    expect(options.fetcher.mock.calls.some(call => String(call[0]).includes('/isbn/'))).toBe(false);
   });
 });

@@ -1,11 +1,14 @@
 import type { CoverReviewEntry } from '../domain/types';
 import * as repository from '../data/repository';
-import { canReviewCovers, findCoverOptions } from './covers';
+import { canReviewCovers, findCoverOptions, type CoverQuery } from './covers';
 import { abortError } from './network';
 
 export class CoverReviewError extends Error {}
-/** An explicit, bounded lookup. Saving options never applies a cover or refreshes metadata. */
-export async function fetchCoverReviewOptions(entry: CoverReviewEntry, signal: AbortSignal): Promise<{ applied: boolean }> {
+/**
+ * An explicit, bounded lookup. Saving options never applies a cover or refreshes metadata.
+ * query: what the reader typed (ISBN, ASIN or text); without it the saved title, author and ISBN are used.
+ */
+export async function fetchCoverReviewOptions(entry: CoverReviewEntry, signal: AbortSignal, query?: CoverQuery): Promise<{ applied: boolean }> {
   if (signal.aborted) throw abortError();
   if (!canReviewCovers()) throw new CoverReviewError('Enable online lookup and cover previews, then connect to find options.');
   let claim;
@@ -18,7 +21,7 @@ export async function fetchCoverReviewOptions(entry: CoverReviewEntry, signal: A
   };
   try {
     await guard();
-    const result = await findCoverOptions(claim.target, { signal, beforeRequest: guard });
+    const result = await findCoverOptions(claim.target, { signal, beforeRequest: guard, ...(query ? { query } : {}) });
     await guard();
     return await repository.completeCoverLookup(entry.target.workId, { ...identity, result: {
       status: 'no-match', failureCode: result.status === 'ambiguous' ? 'ambiguous' : 'no-match',

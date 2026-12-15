@@ -43,7 +43,7 @@ let nextRequest = 0;
  * Search Google Books for volumes with a cover. Returns [] when Google Books is off.
  * Errors (quota, network, bad key) are thrown so the caller can ignore them without losing Open Library results.
  */
-export async function searchGoogleVolumes(query: { title: string; author?: string }, signal?: AbortSignal, fetcher: typeof fetch = (...args) => fetch(...args)): Promise<GoogleVolume[]> {
+export async function searchGoogleVolumes(query: { title: string; author?: string } | { isbn: string } | { text: string }, signal?: AbortSignal, fetcher: typeof fetch = (...args) => fetch(...args)): Promise<GoogleVolume[]> {
   const key = getGoogleBooksKey();
   if (!key) return [];
   // Wait for our turn, then reserve the next slot.
@@ -53,7 +53,9 @@ export async function searchGoogleVolumes(query: { title: string; author?: strin
   nextRequest = Date.now() + 1000;
   // Field search: intitle and inauthor. Quotes keep multi-word titles together.
   const clean = (value: string) => value.replace(/["\\]/g, ' ').replace(/\s+/g, ' ').trim();
-  const q = `intitle:"${clean(query.title)}"` + (query.author ? ` inauthor:"${clean(query.author)}"` : '');
+  // An ISBN search, a free-text search the reader typed, or a field search for the saved title and author.
+  const q = 'isbn' in query ? `isbn:${query.isbn.replace(/[^0-9X]/gi, '')}` : 'text' in query ? clean(query.text) :
+    `intitle:"${clean(query.title)}"` + (query.author ? ` inauthor:"${clean(query.author)}"` : '');
   const params = new URLSearchParams({ q, maxResults: '10', printType: 'books', key,
     fields: 'items(id,volumeInfo(title,subtitle,authors,publishedDate,imageLinks/thumbnail))' });
   // The key only works from this website, so the browser must send the site address (not the full page address).

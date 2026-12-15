@@ -18,19 +18,23 @@ export interface CoverBestGuess { key: string; reason: string }
 
 /**
  * Picks the best guess among a book's options, or none.
- * Only options whose title and author both match can be a best guess, ranked:
- * 1. An Open Library edition record (a specific printing of the book).
- * 2. An Open Library work cover (the book, edition not checked).
- * 3. A Google Books volume.
+ * Only options found by ISBN or ASIN, or whose title and author both match, can be a best guess, ranked:
+ * 1. Found by the ISBN (that exact edition), Open Library before Google Books.
+ * 2. Found by the Amazon ASIN.
+ * 3. An Open Library edition record with matching title and author (a specific printing of the book).
+ * 4. An Open Library work cover (the book, edition not checked).
+ * 5. A Google Books volume.
  * Within a rank the provider order wins (Open Library lists the work with the most editions first).
  * skip: option keys to leave out, for example options whose picture does not exist.
  */
 export function bestGuess(candidates: CoverReviewCandidate[], skip: ReadonlySet<string> = new Set()): CoverBestGuess | undefined {
-  const rank = (candidate: CoverReviewCandidate) => candidate.source === 'google-books' ? 3 : candidate.providerKey.startsWith('/books/') ? 1 : 2;
-  const matches = candidates.filter(candidate => candidate.evidence === 'exact-title-author' && !skip.has(candidateKey(candidate)));
+  const rank = (candidate: CoverReviewCandidate) => candidate.evidence === 'isbn-match' ? (candidate.source === 'google-books' ? 1 : 0) :
+    candidate.evidence === 'asin-match' ? 2 : candidate.source === 'google-books' ? 5 : candidate.providerKey.startsWith('/books/') ? 3 : 4;
+  const matches = candidates.filter(candidate => ['isbn-match', 'asin-match', 'exact-title-author'].includes(candidate.evidence) && !skip.has(candidateKey(candidate)));
   if (!matches.length) return undefined;
   const top = Math.min(...matches.map(rank));
   const tied = matches.filter(candidate => rank(candidate) === top);
-  const reason = top === 1 ? 'Edition record, title and author match' : top === 2 ? 'Title and author match (Open Library work cover)' : 'Title and author match (Google Books)';
+  const reason = ['ISBN matches this edition', 'ISBN matches (Google Books)', 'ASIN matches this book', 'Edition record, title and author match',
+    'Title and author match (Open Library work cover)', 'Title and author match (Google Books)'][top];
   return { key: candidateKey(tied[0]), reason: tied.length > 1 ? `${reason}. First of ${tied.length} similar options` : reason };
 }

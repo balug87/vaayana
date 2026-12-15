@@ -1,14 +1,30 @@
 import type { Book, CoverReviewCandidate, GoogleBooksCoverCandidate, OpenLibraryCoverCandidate } from '../domain/types';
 import { getGoogleBooksKey, searchGoogleVolumes } from './google-books';
 import { candidateKey } from '../domain/cover-options';
-import { MetadataClient, MetadataServiceError, metadataClient, normalizeIsbn, toIsbn13 } from './books';
+import { MetadataClient, MetadataServiceError, metadataClient, isValidIsbn, normalizeIsbn, toIsbn13 } from './books';
 import { abortError, canUseNetwork, getNetworkPreferences, subscribeNetworkPreferences, throwIfAborted } from './network';
 
 export type CoverLookupInput = Pick<Book, 'title' | 'authors' | 'isbn' | 'workKey' | 'editionKey'>;
 export type CoverResolution =
   | { status: 'found'; coverId: number; sourceUrl: string; fetchedAt: string; matchedBy: 'edition' | 'work' | 'isbn' | 'title-author' }
   | { status: 'no-match' | 'ambiguous'; reason: string; candidates?: CoverReviewCandidate[]; responseTruncated?: boolean };
-export interface CoverRequestOptions { signal?: AbortSignal; beforeRequest?: () => void | Promise<void>; client?: MetadataClient }
+export interface CoverRequestOptions { signal?: AbortSignal; beforeRequest?: () => void | Promise<void>; client?: MetadataClient; query?: CoverQuery }
+/** What the reader typed to search covers: an ISBN, an Amazon ASIN, or free text (title and author). */
+export type CoverQuery = { kind: 'isbn'; isbn: string } | { kind: 'asin'; asin: string } | { kind: 'text'; text: string };
+/**
+ * Reads a cover search. Spaces and hyphens in numbers are ignored.
+ * - A valid ISBN-10 or ISBN-13 is an ISBN (a 10-digit book ASIN is the same as its ISBN-10).
+ * - "B0" and 8 more letters or digits is a Kindle or other Amazon ASIN.
+ * - Anything else is free text, at most 300 characters. Empty text gives undefined.
+ */
+export function parseCoverQuery(value: string): CoverQuery | undefined {
+  const text = value.replace(/\s+/g, ' ').trim();
+  if (!text) return undefined;
+  const compact = normalizeIsbn(text.replace(/^(?:isbn|asin)[:\s]*/i, ''));
+  if (isValidIsbn(compact)) return { kind: 'isbn', isbn: toIsbn13(compact)! };
+  if (/^B0[0-9A-Z]{8}$/.test(compact)) return { kind: 'asin', asin: compact };
+  return { kind: 'text', text: text.slice(0, 300) };
+}
 export function hasCoverReviewConsent(): boolean {
   const preferences = getNetworkPreferences();
   return preferences.onlineLookup && preferences.covers;
@@ -24,7 +40,7 @@ const record = (value: unknown): Record<string, unknown> => value && typeof valu
 const coverId = (value: unknown): number | undefined => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 1_000_000_000 ? value : undefined;
 const firstCover = (value: unknown): number | undefined => Array.isArray(value) ? value.map(coverId).find(Boolean) : undefined;
 const escapeQuery = (value: string) => value.replace(/[\\"]/g, '\\$&');
-function reviewCandidates(input: CoverLookupInput, values: unknown[], identifierUnconfirmed = false): OpenLibraryCoverCandidate[] {
+function reviewCandidates(input: CoverLookupInput, values: unknown[], override?: 'identifier-unconfirmed' | 'asin-match'): OpenLibraryCoverCandidate[] {
   const candidates = new Map<number, OpenLibraryCoverCandidate>();
   // Cleaned names, so "A Person, B Person" or "(trans. ...)" notes do not hide a real match.
   const localAuthors = cleanAuthorNames(input.authors).map(nameKey);
@@ -35,9 +51,10 @@ function reviewCandidates(input: CoverLookupInput, values: unknown[], identifier
     const title = doc.title.trim();
     const authors = Array.isArray(doc.author_name) ? doc.author_name.filter((v): v is string => typeof v === 'string').map(v => v.trim()).filter(v => v && v.length <= 500).slice(0, 20) : [];
     const names = authors.map(nameKey);
-    const evidence: OpenLibraryCoverCandidate['evidence'] = !titlesMatch(input.title, title) ? 'title-differs' :
+    // An ASIN match is about the record itself, so it wins over title and author checks.
+    const evidence: OpenLibraryCoverCandidate['evidence'] = override === 'asin-match' ? 'asin-match' : !titlesMatch(input.title, title) ? 'title-differs' :
       !localAuthors.length || !names.length ? 'author-unverified' : !names.includes(localAuthors[0]) ? 'author-differs' :
-      identifierUnconfirmed ? 'identifier-unconfirmed' : 'exact-title-author';
+      override ?? 'exact-title-author';
     const ids = doc.cover_i !== undefined ? [doc.cover_i] : Array.isArray(doc.covers) ? doc.covers : [];
     for (const value of ids) {
       const id = coverId(value);
@@ -207,18 +224,18 @@ function searchPlan(input: CoverLookupInput): { query: URLSearchParams; canAutoP
  * Google Books review options for a book (at most 6). Returns [] when Google Books is off or fails:
  * a Google error must never hide the Open Library options. Cancellation is passed on.
  */
-async function googleCandidates(input: CoverLookupInput, signal: AbortSignal, guard: () => Promise<void>): Promise<GoogleBooksCoverCandidate[]> {
+async function googleCandidates(input: CoverLookupInput, signal: AbortSignal, guard: () => Promise<void>, query?: { isbn: string } | { text: string }): Promise<GoogleBooksCoverCandidate[]> {
   if (!getGoogleBooksKey()) return [];
   const author = cleanAuthorNames(input.authors)[0];
   try {
     await guard();
-    const volumes = await searchGoogleVolumes({ title: mainTitle(input.title) ?? input.title, author }, signal);
+    const volumes = await searchGoogleVolumes(query ?? { title: mainTitle(input.title) ?? input.title, author }, signal);
     await guard();
     const local = author ? nameKey(author) : undefined;
     // Same labels as Open Library options: the reader sees how well each one matches.
     return volumes.slice(0, 6).map(volume => ({
       source: 'google-books' as const, volumeId: volume.volumeId, title: volume.title, authors: volume.authors,
-      evidence: !titlesMatch(input.title, volume.title) ? 'title-differs' as const : !local || !volume.authors.length ? 'author-unverified' as const :
+      evidence: query && 'isbn' in query ? 'isbn-match' as const : !titlesMatch(input.title, volume.title) ? 'title-differs' as const : !local || !volume.authors.length ? 'author-unverified' as const :
         volume.authors.map(nameKey).includes(local) ? 'exact-title-author' as const : 'author-differs' as const,
       ...(volume.publishedDate ? { publishedDate: volume.publishedDate } : {}),
     }));
@@ -255,9 +272,59 @@ async function lookupCover(input: CoverLookupInput, options: CoverRequestOptions
     await guard();
     return response;
   };
+  /** The Open Library edition with this ISBN (13 digits), as a review option, when it has a cover. */
+  const isbnEdition = async (isbn: string): Promise<OpenLibraryCoverCandidate[]> => {
+    try {
+      const data = record((await get(`/isbn/${isbn}.json`)).data);
+      const key = typeof data.key === 'string' ? data.key : '';
+      const isbns = [data.isbn_10, data.isbn_13].flatMap(value => Array.isArray(value) ? value : []).filter((value): value is string => typeof value === 'string');
+      const id = firstCover(data.covers);
+      if (!id || !/^\/books\/OL\d+M$/.test(key) || !isbns.some(value => toIsbn13(value) === isbn) ||
+        typeof data.title !== 'string' || !data.title.trim() || data.title.length > 1000) return [];
+      const publishedDate = typeof data.publish_date === 'string' && data.publish_date.trim() && data.publish_date.length <= 100 ? data.publish_date.trim() : undefined;
+      // Edition records list authors by reference only, so no names are shown.
+      return [{ source: 'open-library', coverId: id, providerKey: key, title: data.title.trim(), authors: [], evidence: 'isbn-match', ...(publishedDate ? { publishedDate } : {}) }];
+    } catch (error) {
+      if (error instanceof MetadataServiceError && error.code === 'NOT_FOUND') return [];
+      throw error;
+    }
+  };
+  /** Up to 12 options in order, no option twice; Google options get room for up to 4. */
+  const merge = (openLibrary: CoverReviewCandidate[], google: CoverReviewCandidate[]) => {
+    const unique = [...new Map(openLibrary.map(candidate => [candidateKey(candidate), candidate])).values()];
+    return [...unique.slice(0, 12 - Math.min(google.length, 4)), ...google].slice(0, 12);
+  };
   try {
+    /* ----- A search the reader typed (review only): ISBN, ASIN or free text ----- */
+    if (review && options.query) {
+      const query = options.query;
+      const found: CoverReviewCandidate[] = [];
+      let responseTruncated = false;
+      const search = async (q: string, override?: 'asin-match') => {
+        let response;
+        try { response = await get(`/search.json?${new URLSearchParams({ q, fields: SEARCH_FIELDS, limit: '12' })}`); }
+        catch (error) { if (error instanceof MetadataServiceError && error.code === 'NOT_FOUND') return; throw error; }
+        const data = record(response.data);
+        if (!Array.isArray(data.docs) || !Number.isSafeInteger(data.numFound)) throw new MetadataServiceError('INVALID_RESPONSE', 'The cover search response was incomplete.');
+        found.push(...reviewCandidates(input, withMatchedEditions(data.docs.slice(0, 12)), override));
+        responseTruncated ||= Number(data.numFound) > data.docs.length || data.docs.length > 12;
+      };
+      if (query.kind === 'isbn') { found.push(...await isbnEdition(query.isbn)); await search(`isbn:${query.isbn}`); }
+      else if (query.kind === 'asin') await search(`id_amazon:${query.asin}`, 'asin-match');
+      else await search(query.text.replace(/\s*&\s*/g, ' and '));
+      // Google Books has no ASIN search.
+      const google = query.kind === 'asin' ? [] : await googleCandidates(input, controller.signal, guard, query.kind === 'isbn' ? { isbn: query.isbn } : { text: query.text });
+      const candidates = merge(found, google);
+      const label = query.kind === 'isbn' ? `ISBN ${query.isbn}` : query.kind === 'asin' ? `ASIN ${query.asin}` : `“${query.text}”`;
+      return { status: 'no-match', candidates, responseTruncated, reason: candidates.length ?
+        `Results for ${label}. Compare the title, author, and edition before approving.` : `No covers were found for ${label}. Try another search, or upload a photo.` };
+    }
+
     // Candidates from an identifier lookup, kept for review if the searches find nothing better.
     const identifierCandidates: OpenLibraryCoverCandidate[] = [];
+    // Review: the edition with the saved ISBN comes first, and the title searches still run.
+    const savedIsbn = review && input.isbn ? toIsbn13(input.isbn) : undefined;
+    const isbnFirst = savedIsbn ? await isbnEdition(savedIsbn) : [];
 
     /* ----- Step A: saved identifiers (automatic lookups only) ----- */
     if (!review && (input.editionKey || input.workKey || input.isbn && toIsbn13(input.isbn))) {
@@ -274,7 +341,7 @@ async function lookupCover(input: CoverLookupInput, options: CoverRequestOptions
         if (matchedBy === 'isbn') {
           const isbns = [data.isbn_10, data.isbn_13].flatMap(value => Array.isArray(value) ? value : []).filter((value): value is string => typeof value === 'string');
           confirmed = /^\/books\/OL\d+M$/.test(key) && isbns.some(value => toIsbn13(value) === toIsbn13(input.isbn!));
-          if (!confirmed) identifierCandidates.push(...reviewCandidates(input, [data], true));
+          if (!confirmed) identifierCandidates.push(...reviewCandidates(input, [data], 'identifier-unconfirmed'));
         }
         const selected = confirmed ? firstCover(data.covers) : undefined;
         if (selected) return { status: 'found', coverId: selected, sourceUrl: `https://openlibrary.org${key}`, fetchedAt: response.fetchedAt, matchedBy };
@@ -318,8 +385,7 @@ async function lookupCover(input: CoverLookupInput, options: CoverRequestOptions
     }
     // Google Books options come after Open Library ones: 12 at most, up to 6 from Google, with at least 4 places kept for Google.
     const google = await googleCandidates(input, controller.signal, guard);
-    const openLibraryRoom = 12 - Math.min(google.length, 4);
-    const options_ = [...[...candidates.values()].slice(0, openLibraryRoom), ...google].slice(0, 12);
+    const options_ = merge([...isbnFirst, ...candidates.values()], google);
     if (review) return { status: 'no-match', candidates: options_, responseTruncated,
       reason: !options_.length ? 'No cover options were found. Try editing the title or author, or upload a photo.' :
         !authors.length ? 'Title-only search: the saved author is unknown. Check each option carefully.' :

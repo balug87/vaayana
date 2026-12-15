@@ -59,7 +59,7 @@ function validateReviewMetadata(result: Extract<CoverLookupResult, { status: 'no
       assert(candidate.title.trim().length > 0, 'Invalid cover review title.');
       assert(Array.isArray(candidate.authors) && candidate.authors.length <= 20, 'Invalid cover review authors.');
       for (const author of candidate.authors) textValue(author, 'cover review author', 500);
-      assert(['exact-title-author', 'title-differs', 'author-differs', 'author-unverified', 'identifier-unconfirmed'].includes(candidate.evidence), 'Invalid cover review evidence.');
+      assert(['isbn-match', 'asin-match', 'exact-title-author', 'title-differs', 'author-differs', 'author-unverified', 'identifier-unconfirmed'].includes(candidate.evidence), 'Invalid cover review evidence.');
       if (candidate.source === 'open-library' && candidate.firstPublishYear !== undefined) assert(Number.isSafeInteger(candidate.firstPublishYear) &&
         candidate.firstPublishYear >= 1 && candidate.firstPublishYear <= 9999, 'Invalid cover review year.');
       if (candidate.publishedDate !== undefined) {

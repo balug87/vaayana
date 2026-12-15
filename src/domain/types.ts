@@ -272,7 +272,7 @@ export type CoverFailureCode = 'network' | 'no-match' | 'ambiguous' | 'cancelled
 interface CoverCandidateBase {
   title: string;
   authors: string[];
-  evidence: 'exact-title-author' | 'title-differs' | 'author-differs' | 'author-unverified' | 'identifier-unconfirmed';
+  evidence: 'isbn-match' | 'asin-match' | 'exact-title-author' | 'title-differs' | 'author-differs' | 'author-unverified' | 'identifier-unconfirmed';
   publishedDate?: string;
 }
 /** An Open Library option: identified by its numeric cover ID. */

@@ -4,12 +4,14 @@ import type { CoverReviewCandidate, CoverReviewEntry, Settings } from '../domain
 import type { CoverReviewsState } from '../hooks/useCoverReviews';
 import { approveCoverCandidate, saveSettings, skipCoverReview, undoCoverApproval, type CoverApprovalUndo } from '../data/repository';
 import { fetchCoverReviewOptions, CoverReviewError } from '../services/cover-review';
-import { canReviewCovers, hasCoverReviewConsent } from '../services/covers';
+import { canReviewCovers, hasCoverReviewConsent, parseCoverQuery, type CoverQuery } from '../services/covers';
 import { setNetworkPreferences, subscribeNetworkPreferences } from '../services/network';
 import { BookCover, EmptyState, ErrorMessage, ExternalLink } from './ui';
 import { bestGuess, candidateKey } from '../domain/cover-options';
 
 const evidence: Record<CoverReviewCandidate['evidence'], string> = {
+  'isbn-match': 'Found by ISBN. Check that the artwork matches your copy.',
+  'asin-match': 'Found by Amazon ASIN. Check the edition and artwork.',
   'exact-title-author': 'Title and author match. Check the edition and artwork.',
   'title-differs': 'Title differs. Check symbols, wording, and volume numbers.',
   'author-differs': 'The provider author does not match every saved author.',
@@ -112,7 +114,9 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
     else if (cancelled.current) { cancelled.current = false; bulkButton.current?.focus(); }
   }, [confirmBulk]);
   const errorFor = (workId: string, value: string) => setErrors(previous => ({ ...previous, [workId]: value }));
-  async function find(entries: CoverReviewEntry[]) {
+  // What the reader typed in each book's search field (ISBN, ASIN, or title and author).
+  const [queries, setQueries] = useState<Record<string, string>>({});
+  async function find(entries: CoverReviewEntry[], query?: CoverQuery) {
     if (busy) return;
     const abort = new AbortController(); controller.current = abort; setMessage('');
     if (entries[0]?.decision === 'skipped') {
@@ -129,7 +133,7 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
         setOperation({ kind: 'find', workId, index: index + 1, total: entries.length });
         setActive({ ...entry, decision: 'pending', candidates: [], status: 'running' }); errorFor(workId, '');
         try {
-          const result = await fetchCoverReviewOptions(entry, abort.signal);
+          const result = await fetchCoverReviewOptions(entry, abort.signal, query);
           if (mounted.current && !result.applied) errorFor(workId, 'This book or its cover changed. Use its current details to find options again.');
         } catch (error) {
           if (!mounted.current || error instanceof DOMException && error.name === 'AbortError') break;
@@ -293,6 +297,10 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
             {entry.responseTruncated && <p className="small-print">More search records exist. These options are not the complete catalog and do not establish a unique match.</p>}
             <ErrorMessage message={errors[workId]} />
             <div className="inline-actions cover-review-book-actions"><button className="secondary-button" disabled={busy || !permitted || !online} onClick={() => void find([entry])}>{finding ? 'Finding options…' : entry.decision === 'skipped' ? 'Find options again' : 'Find options'}</button>{entry.decision !== 'skipped' && <button className="text-button" disabled={busy} onClick={() => void skip(entry)}>Skip this book{bookIndex === currentIndex ? <kbd aria-hidden="true">S</kbd> : null}</button>}</div>
+            <form className="inline-form cover-review-search" onSubmit={event => { event.preventDefault(); const query = parseCoverQuery(queries[workId] ?? ''); if (query) void find([entry], query); }}>
+              <input type="search" aria-label={`Search covers for ${entry.target.title}`} placeholder="ISBN, ASIN, or title and author" value={queries[workId] ?? ''} onChange={event => setQueries(previous => ({ ...previous, [workId]: event.target.value }))} />
+              <button className="secondary-button" disabled={busy || !permitted || !online || !parseCoverQuery(queries[workId] ?? '')}>Search</button>
+            </form>
             {finding ? <p role="status">Finding cover options. Your current cover is unchanged…</p> : !entry.candidates.length ? <p className="cover-review-no-options">No saved cover options. Choose Find options to search again, or upload a photo.</p> : !usable.length ? <p className="cover-review-no-options">The listed covers for this book have no pictures. Upload a photo instead.</p> : <>
               <div className="cover-review-candidates">{cards.map((candidate, index) => {
                 // Each option is an Open Library cover or a Google Books cover; both show the same facts.
