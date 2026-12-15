@@ -42,7 +42,7 @@ export interface StagedLibraryImport { preview: LibraryImportPreview; puts: Stag
 const fold = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').normalize('NFKC').toLocaleLowerCase();
 const words = (value: string) => value.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 /** Subtitles that only describe the genre, as stores add them ("Title: A Novel"), say nothing about which book it is. */
-const GENERIC_SUBTITLE = /^(a |an )?(novel|novella|memoir|thriller|mystery|romance|story|stories|short stories|novel in stories|true story|fantasy|biography|history)( of suspense)?$/;
+const GENERIC_SUBTITLE = /^(a |an )?(novel|novella|memoir|thriller|mystery|romance|story|stories|short stories|novel in stories|true story|fantasy|biography|history)( of suspense)?$|^(a|an) ([\p{L}\p{N}]+ ){1,4}(novel|novella|mystery|thriller|romance)$/u;
 function titleParts(title: string): { full: string; main: string } {
   const bare = fold(title).replace(/\s*[([{][^)\]}]*[)\]}]/g, ' ');
   const [head, ...rest] = bare.split(/\s[-–—]\s|:/);
@@ -308,10 +308,12 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
         add('statusEvents', event);
         state.importCycleId = cycle.id; state.latestCycle = cycle; state.importEvent = event;
         if (reading.finishedAt) state.finishedDays.add(reading.finishedAt.slice(0, 10));
-      } else if (state.importCycleId && state.latestCycle && state.importEvent) {
+      } else if (!conflictId && state.importCycleId && state.latestCycle && state.importEvent) {
+        // Only automatic entries combine facts: a decision must never change rows staged without it.
         // Another source for the same book in this import, such as Kindle after Audible: combine what each knows.
         const cycle = state.latestCycle, event = state.importEvent;
-        const rank: ReadingStatus[] = ['reading', 'paused', 'abandoned', 'finished'];
+        // Finished wins; explicit Reading beats Paused or Abandoned, which are guesses or older states.
+        const rank: ReadingStatus[] = ['abandoned', 'paused', 'reading', 'finished'];
         if (rank.indexOf(reading.status) > rank.indexOf(cycle.status)) {
           cycle.status = reading.status; event.status = reading.status;
           if (reading.status !== 'finished') delete cycle.finishedAt;
@@ -386,8 +388,6 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
       const keys = authorKeys(book.authors);
       const strong = candidates.find((state) => overlaps(state.authorKeys, keys));
       if (strong) match = { state: strong, rule: 'title-author' };
-      // A source that never names authors can only match on title, and only when exactly one book fits.
-      else if (!keys.size && candidates.length === 1 && candidates[0].authorKeys.size) match = { state: candidates[0], rule: 'title-only' };
     }
     const workId = await stableId('library-work-v1', book.key);
     if (!match && states.has(workId)) match = { state: states.get(workId)!, rule: 'title-author' };
@@ -399,12 +399,17 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
       continue;
     }
     const keys = authorKeys(book.authors);
+    // A file without authors (Kindle) never merges on its own: a single book with the same title,
+    // or the same main title when only one side has a subtitle, is offered as a decision.
+    const incomingParts = titleParts(book.title);
+    const oneSubtitle = (state: WorkState) => incomingParts.full === incomingParts.main || state.titleKey === state.mainKey;
+    const sameMain = byMainTitle.get(incomingParts.main) ?? [];
+    const authorless = !keys.size ? (candidates.length === 1 ? candidates[0] : !candidates.length && sameMain.length === 1 && oneSubtitle(sameMain[0]) ? sameMain[0] : undefined) : undefined;
+    if (authorless?.authorKeys.size) { deferred.push({ book, candidates: [], possible: authorless }); outcomes.push('conflict'); continue; }
     if (candidates.length && (!keys.size || candidates.some((state) => !state.authorKeys.size))) { deferred.push({ book, candidates }); outcomes.push('conflict'); continue; }
     // Same main title and author, but only one side has a subtitle ("Notebooks" and "Notebooks: 1935-1942"):
     // it may be the same book or another volume, so the reader decides.
-    const incomingParts = titleParts(book.title);
-    const possible = keys.size ? (byMainTitle.get(incomingParts.main) ?? []).find((state) => overlaps(state.authorKeys, keys) &&
-      (incomingParts.full === incomingParts.main || state.titleKey === state.mainKey)) : undefined;
+    const possible = keys.size ? sameMain.find((state) => overlaps(state.authorKeys, keys) && oneSubtitle(state)) : undefined;
     if (possible) { deferred.push({ book, candidates: [], possible }); outcomes.push('conflict'); continue; }
     const deletedRevisions = tombstones.get(workId);
     if (deletedRevisions) { deferred.push({ book, candidates: [] }); outcomes.push('conflict'); continue; }
@@ -417,7 +422,9 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
       const conflictId = `merge:${await stableId('library-decision-v1', book.key)}`;
       if (preview.conflicts.some((conflict) => conflict.id === conflictId)) continue;
       preview.conflicts.push({ id: conflictId, table: 'works', entityId: possible.workId, kind: 'identity', defaultDecision: 'keep-local', entryTitle: book.title,
-        mergeInto: possible.title, description: `"${book.title}" has the same author and main title as "${possible.title}", but only one of them has a subtitle, so it may be another volume. Skip it, or add it to "${possible.title}".` });
+        mergeInto: possible.title, description: book.authors.length
+          ? `"${book.title}" has the same author and main title as "${possible.title}", but only one of them has a subtitle, so it may be another volume. Skip it, or add it to "${possible.title}".`
+          : `"${book.title}" has the same title as "${possible.title}", but this file names no author, so it may be a different book. Skip it, or add it to "${possible.title}".` });
       await merge(possible, book, undefined, conflictId);
       continue;
     }

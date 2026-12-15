@@ -1,0 +1,4 @@
+start_timestamp,end_timestamp,device_family,ASIN,total_reading_millis,number_of_page_flips
+2024-01-05T21:00:00Z,2024-01-05T21:35:00Z,Kindle E-reader,B0FAKEK001,2100000,40
+2024-01-09T07:00:00Z,2024-01-09T07:45:00Z,Kindle E-reader,B0FAKEK001,2700000,55
+Not Available,Not Available,Kindle E-reader,B0FAKEK001,Not Available,0

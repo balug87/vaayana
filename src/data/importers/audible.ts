@@ -22,13 +22,15 @@ export function parseAudibleTable(table: CsvTable, fileName: string, tool: 'liba
     // Podcast series and episodes are not books.
     if (/episode|parent|podcast/i.test(cell(table, row, 'Content Type', 'ContentType'))) { episodes++; continue; }
     const finished = truthy(cell(table, row, 'Is Finished?', 'IsFinished', 'is_finished'));
+    // Audible Plus titles are available only while subscribed, like a loan, so they get no owned holding.
+    const plus = truthy(cell(table, row, 'Is Audible Plus?', 'IsAudiblePlus'));
     const percent = Number(cell(table, row, 'percent_complete'));
     const added = importDate(cell(table, row, 'Date Added to library', 'DateAdded', 'date_added', 'purchase_date'));
     const released = importDate(cell(table, row, 'Date Published', 'DatePublished', 'release_date'))?.slice(0, 10);
     const rating = Number(cell(table, row, 'My Rating: Overall', 'MyRatingOverall'));
     const subjects = splitNames(cell(table, row, 'Categories', 'CategoriesNames', 'genres')).slice(0, 20);
     books.push({
-      key: `audible:${asin}`, title, asins: [asin], format: 'audio',
+      key: `audible:${asin}`, title, asins: [asin], ...(plus ? {} : { format: 'audio' as const }),
       authors: splitNames(cell(table, row, 'Authors', 'AuthorNames', 'authors')),
       metadata: {
         ...(cell(table, row, 'Subtitle', 'subtitle') ? { subtitle: cell(table, row, 'Subtitle', 'subtitle') } : {}),

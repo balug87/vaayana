@@ -18,6 +18,13 @@ const TITLE = ['Product Name', 'ProductName', 'Title', 'Book Title', 'Content Ti
 const AUTHOR = ['Author', 'Authors', 'Author Name', 'AuthorNames', 'Contributor', 'Contributors'];
 const START = ['start_timestamp', 'start_time', 'Start Time', 'StartTime', 'Start Date', 'StartDate', 'Listening Start', 'Session Start', 'Event Date', 'Date'];
 const ADDED = ['Date Added', 'DateAdded', 'Purchase Date', 'PurchaseDate', 'Order Date', 'OrderDate', 'Acquired Date', 'Library Add Date'];
+/**
+ * Only Kindle and Audible datasets are read. Order history, "Digital Items.csv" and other purchase records
+ * also carry ASINs and product names, but they list lamps, cables and apps as well as books.
+ */
+const BOOK_DATASET = /kindle|audible|bookrelation|whispersync|digital\.content\.ownership|digital\.seriescontent|documentmetadata|contentupdate|readingsession|reading-insights/i;
+const PURCHASE_RECORDS = /retail\.|digital-ordering|digital items|orderhistory|order history|purchases and rentals/i;
+export const isBookDataset = (path: string) => BOOK_DATASET.test(path) && !PURCHASE_RECORDS.test(path);
 const NOT_AVAILABLE = /^(not available|n\/a|unknown|-)?$/i;
 
 type Kind = 'kindle' | 'audible';
@@ -35,8 +42,8 @@ function minutes(header: string, raw: string): number | undefined {
   if (/second|secs?$/.test(key)) return number / 60;
   if (/hour/.test(key)) return number * 60;
   if (/minute|mins?$/.test(key)) return number;
-  // An unlabelled duration: large values are milliseconds, medium ones seconds.
-  return number > 100_000 ? number / 60_000 : number > 1_440 ? number / 60 : number;
+  // No unit in the header: guessing could turn one minute into a thousand, so the value is not used.
+  return undefined;
 }
 
 export class AmazonExport {
@@ -44,6 +51,7 @@ export class AmazonExport {
   private files: { kind: Kind; name: string; rows: number }[] = [];
   private warnings: string[] = [];
   private sessionSources = new Map<string, Map<string, number>>();
+  private unitless = new Set<string>();
 
   private item(asin: string, kind: Kind): Item {
     const key = `${kind}:${asin}`;
@@ -54,7 +62,8 @@ export class AmazonExport {
 
   /** Reads one table. Returns false when it holds nothing this importer understands. */
   addTable(path: string, table: CsvTable): boolean {
-    if (!hasAnyColumn(table, ...ASIN)) return false;
+    const unitless = this.unitless;
+    if (!isBookDataset(path) || !hasAnyColumn(table, ...ASIN)) return false;
     const kind: Kind = /audible/i.test(path) ? 'audible' : 'kindle';
     const name = path.split('/').at(-1) ?? path;
     const hasTitle = hasAnyColumn(table, ...TITLE);
@@ -82,6 +91,9 @@ export class AmazonExport {
       if (durationHeader && startHeader) {
         const day = importDate(cell(table, row, startHeader))?.slice(0, 10);
         const spent = minutes(durationHeader, row[table.index.get(headerKey(durationHeader))!] ?? '');
+        if (!spent && /^\d/.test((row[table.index.get(headerKey(durationHeader))!] ?? '').trim()) && !unitless.has(path)) {
+          unitless.add(path); this.warnings.push(`${name} has a duration column without a unit, so its reading time was left out.`);
+        }
         if (day && spent) {
           // Different Amazon files repeat the same sessions, so each file is summed alone and files are combined by maximum.
           const sourceKey = `${path}\u0000${kind}:${asin}`;
@@ -97,6 +109,7 @@ export class AmazonExport {
 
   /** Digital.Content.Ownership JSON: one object per right, or arrays of them. */
   addOwnershipJson(path: string, value: unknown): boolean {
+    if (!isBookDataset(path)) return false;
     let found = 0;
     const kind: Kind = /audible/i.test(path) ? 'audible' : 'kindle';
     const visit = (node: unknown, depth: number) => {
@@ -122,6 +135,8 @@ export class AmazonExport {
     if (found) this.files.push({ kind, name: path.split('/').at(-1) ?? path, rows: found });
     return found > 0;
   }
+
+  warn(message: string): void { this.warnings.push(message); }
 
   get empty(): boolean { return !this.files.length; }
 

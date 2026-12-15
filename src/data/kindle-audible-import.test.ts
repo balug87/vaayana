@@ -7,8 +7,11 @@ import { db } from './db';
 import { addBook, getSnapshot } from './library';
 import { cancelImport, commitImport, exportBackup, previewLibraryImport } from './backup';
 import { parseBackup } from './backup-validation';
+import { amazonExportZip } from './fixtures/amazon-export-zip';
 
 const fixture = (path: string, name = path.split('/').at(-1)!) => ({ name, blob: new Blob([readFileSync(join(__dirname, 'fixtures', path))]) });
+const amazonZip = () => ({ name: 'amazon-export.zip', blob: new Blob([new Uint8Array(amazonExportZip())]) });
+const acceptAll = (staged: LibraryImportPreview) => Object.fromEntries(staged.conflicts.map((conflict) => [conflict.id, 'use-import' as const]));
 const tokens: string[] = [];
 const preview = async (...files: ReturnType<typeof fixture>[]) => { const staged = await previewLibraryImport(files) as LibraryImportPreview; tokens.push(staged.token); return staged; };
 const book = async (title: RegExp) => (await getSnapshot()).books.filter((item) => title.test(item.title));
@@ -18,7 +21,7 @@ afterEach(() => { for (const token of tokens.splice(0)) cancelImport(token); });
 
 describe('Amazon "Request your data" export', () => {
   it('reads the whole ZIP, including a nested ZIP, and ignores unrelated Amazon files', async () => {
-    const staged = await preview(fixture('amazon-export.zip'));
+    const staged = await preview(amazonZip());
     expect(staged.files).toEqual([
       { name: '5 Amazon Kindle files', source: 'kindle', description: 'Amazon Kindle data export', rows: 15 },
       { name: '2 Amazon Audible files', source: 'audible', description: 'Amazon Audible data export', rows: 4 },
@@ -27,18 +30,29 @@ describe('Amazon "Request your data" export', () => {
       expect.stringContaining('1 Kindle sample was left out'),
       expect.stringContaining('Reading time for 1 item was left out'),
     ]));
-    // Kindle "The Lantern Cartographer: A Novel" has no author, so it joins the Audible copy, which does.
-    expect(staged.matches).toEqual([expect.objectContaining({ incomingTitle: 'The Lantern Cartographer: A Novel (Tidewater Chronicles Book 1)', existingTitle: 'The Lantern Cartographer', rule: 'title-only', sameImport: true })]);
+    // Kindle "The Lantern Cartographer: A Novel" has no author, so joining the Audible copy is the reader's decision.
+    expect(staged.matches).toEqual([]);
+    expect(staged.conflicts).toEqual([expect.objectContaining({ entryTitle: 'The Lantern Cartographer: A Novel (Tidewater Chronicles Book 1)', mergeInto: 'The Lantern Cartographer', defaultDecision: 'keep-local' })]);
     expect(staged.counts.added).toBe(3);
   });
 
+  it('never imports order history or app purchases as books', async () => {
+    await commitImport((await preview(amazonZip())).token);
+    const titles = (await getSnapshot()).books.map((item) => item.title);
+    expect(titles).not.toContain('An Invented Desk Lamp');
+    expect(titles).not.toContain('An Invented USB Cable');
+    expect(titles).not.toContain('An Invented Puzzle App');
+    const loose = await previewLibraryImport([fixture('amazon-export/Retail.OrderHistory.1/Retail.OrderHistory.1.csv', 'Retail.OrderHistory.1.csv')]).catch((error: Error) => error);
+    expect(loose).toBeInstanceOf(Error);
+  });
+
   it('imports owned formats, finishes, borrowed books and per-day reading time', async () => {
-    await commitImport((await preview(fixture('amazon-export.zip'))).token);
+    const staged = await preview(amazonZip());
+    await commitImport(staged.token, acceptAll(staged));
     const [lantern] = await book(/Lantern/);
     expect(lantern).toMatchObject({ title: 'The Lantern Cartographer', formats: ['digital', 'audio'], status: 'finished' });
     const snapshot = await getSnapshot();
-    const cycle = snapshot.readingCycles.find((row) => row.workId === lantern.id)!;
-    expect(cycle.finishedAt).toBe('2024-01-09T12:00:00.000Z');
+    expect(snapshot.readingCycles.filter((row) => row.workId === lantern.id)).toHaveLength(1);
     // The same sessions appear in two Kindle files; each day keeps the larger total, never the sum.
     expect(snapshot.sessions.filter((row) => row.workId === lantern.id).map((row) => [row.occurredAt.slice(0, 10), row.minutes]).sort()).toEqual([['2024-01-05', 60], ['2024-01-09', 45]]);
     const [salt] = await book(/Salt and Static/);
@@ -102,21 +116,47 @@ describe('Libation and audible-cli exports', () => {
 describe('one book owned in several formats', () => {
   it('a paperback, its Kindle edition and its Audible edition stay one book with three formats', async () => {
     const workId = await addBook({ title: 'The Lantern Cartographer', authors: ['Mira Okonkwo-Hale'], formats: ['physical'] });
-    await commitImport((await preview(fixture('amazon-export.zip'))).token);
+    const amazon = await preview(amazonZip());
+    expect(amazon.conflicts.map((conflict) => conflict.mergeInto)).toEqual(['The Lantern Cartographer']);
+    await commitImport(amazon.token, acceptAll(amazon));
     await commitImport((await preview(fixture('libation-library.csv'))).token);
     const lanterns = await book(/Lantern/);
     expect(lanterns).toHaveLength(1);
     expect(lanterns[0]).toMatchObject({ id: workId, formats: ['physical', 'digital', 'audio'], status: 'finished' });
     expect(lanterns[0].editions).toHaveLength(3);
-    const again = await preview(fixture('amazon-export.zip'));
+    const again = await preview(amazonZip());
     expect(again.alreadyImported).toBe(true);
   });
 
   it('counts a book you own once when several files in one import update it', async () => {
     await addBook({ title: 'The Lantern Cartographer', authors: ['Mira Okonkwo-Hale'], formats: ['physical'] });
-    const staged = await preview(fixture('amazon-export.zip'), fixture('libation-library.csv'));
+    const staged = await preview(amazonZip(), fixture('libation-library.csv'));
     expect(staged.counts).toEqual({ added: 2, updated: 1, unchanged: 0, deleted: 0 });
     expect(await commitImport(staged.token)).toMatchObject({ added: 2, updated: 1 });
+  });
+
+  it('an author-less Kindle row is only suggested, even with a store subtitle, and never merges into another author\'s book on its own', async () => {
+    const owned = await addBook({ title: 'Harbor Lights', authors: ['Imaginary Vale'], formats: ['physical'] });
+    const letters = await addBook({ title: 'Quiet Letters', authors: ['Imaginary Vale'], formats: ['physical'] });
+    const csv = 'ASIN,Product Name\nB0FAKEK101,Harbor Lights: An Inspector Vale Mystery\nB0FAKEK102,Quiet Letters: 1990-1995\n';
+    const staged = await previewLibraryImport([{ name: 'Kindle/BookRelation.csv', blob: new Blob([csv]) }]) as LibraryImportPreview;
+    tokens.push(staged.token);
+    expect(staged.matches).toEqual([]);
+    expect(staged.counts).toMatchObject({ added: 0, updated: 0 });
+    expect(staged.conflicts.map((conflict) => [conflict.entityId, conflict.mergeInto])).toEqual([[owned, 'Harbor Lights'], [letters, 'Quiet Letters']]);
+    await commitImport(staged.token, { [staged.conflicts[0].id]: 'use-import' });
+    const books = (await getSnapshot()).books;
+    expect(books).toHaveLength(2);
+    expect(books.find((item) => item.id === owned)?.formats).toEqual(['physical', 'digital']);
+    expect(books.find((item) => item.id === letters)?.formats).toEqual(['physical']);
+  });
+
+  it('Audible Plus titles are imported without an owned holding', async () => {
+    const csv = readFileSync(join(__dirname, 'fixtures', 'libation-library.csv'), 'utf8').replace('reader@example.invalid,2022-10-01 09:00:00,False', 'reader@example.invalid,2022-10-01 09:00:00,True');
+    const staged = await previewLibraryImport([{ name: 'libation.csv', blob: new Blob([csv]) }]) as LibraryImportPreview;
+    await commitImport(staged.token);
+    expect((await book(/Quiet Engines/))[0].formats).toEqual([]);
+    expect((await book(/Lantern/))[0].formats).toEqual(['audio']);
   });
 
   it('rejects an archive with nothing it recognises', async () => {

@@ -56,7 +56,11 @@ export async function readLibraryFiles(files: LibraryInputFile[], options: ReadL
   const readArchive = async (archive: ZipArchive, prefix: string, depth: number): Promise<number> => {
     let recognised = 0;
     for (const entry of archive.entries) {
-      if (entry.encrypted || entry.name.endsWith('/') || /(^|\/)(__MACOSX|\.)/.test(entry.name) || entry.size > ENTRY_LIMIT) continue;
+      if (entry.encrypted || entry.name.endsWith('/') || /(^|\/)(__MACOSX|\.)/.test(entry.name)) continue;
+      if (entry.size > ENTRY_LIMIT) {
+        if (/\.(csv|tsv|txt|json|zip)$/i.test(entry.name)) amazon.warn(`${entry.name} is larger than ${ENTRY_LIMIT / 1024 / 1024} MiB and was not read.`);
+        continue;
+      }
       const path = `${prefix}${entry.name}`;
       if (isTable(entry.name)) { if (readTable(path, parseCsv(await readText(archive, entry, ENTRY_LIMIT)))) recognised++; }
       else if (/\.json$/i.test(entry.name)) { if (readJson(path, await readText(archive, entry, ENTRY_LIMIT))) recognised++; }
