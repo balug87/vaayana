@@ -176,9 +176,9 @@ On 2026-12-15, TypeScript checks, **301 unit tests across 28 files**, and the pr
 
 The intended broader matrix is Mac Safari/Chrome, Windows Edge/Chrome/Firefox, iPhone Safari, and midrange Android Chrome. Desktop Chromium and emulated mobile checks do not establish results on actual iPhones, low-memory Android devices, Safari, or Windows hardware. GitHub Pages hosts only static files; no paid backend, app-store packaging, or automatic sync is included.
 
-On 2026-12-15, `npm audit` on `main` reported **7 findings: 3 high and 4 moderate**, none critical. None is in code shipped to the browser:
+On 2026-12-15, after the `minimatch` (#1) and `terser` (#4) updates merged, `npm audit` on `main` reported **5 findings: 2 high and 3 moderate**, none critical. None is in code shipped to the browser:
 
-- **High:** `tar` (only under `onnxruntime-node`, the Node.js half of `@huggingface/transformers`; used at install time, never bundled), `ws` (only under `jsdom` for unit tests), and `minimatch` (Workbox build tooling).
-- **Moderate:** `terser` (minifier), and `glob`, `workbox-build`, and `vite-plugin-pwa` (PWA build tooling).
+- **High:** `tar` (only under `onnxruntime-node`, the Node.js half of `@huggingface/transformers`; used at install time, never bundled) and `ws` (only under `jsdom` for unit tests).
+- **Moderate:** `glob`, and `workbox-build` and `vite-plugin-pwa` through it (PWA build tooling). The cause is this project's own `glob` override in `package.json`, which pins a version inside the advisory range.
 
-Open Dependabot pull requests cover `minimatch`, `terser`, and `tar`. The Transformers.js 4.3.2 update (#6) removes `tar` from the tree, and the `glob` finding comes from this project's own `glob` override in `package.json`. Re-run `npm audit` after those merge and update this paragraph. This is a dated dependency check, not a promise that software is vulnerability-free; recheck advisories as dependencies evolve.
+Two open pull requests clear most of this: #13 raises the `glob` override (clears all three moderate findings) and #6 updates Transformers.js, which removes `tar`. With both merged, `ws` remains. Re-run `npm audit` after they merge and update this paragraph. This is a dated dependency check, not a promise that software is vulnerability-free; recheck advisories as dependencies evolve.

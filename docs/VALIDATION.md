@@ -8,7 +8,7 @@ The new cover-review check saves an invented Google Books key in Settings and se
 
 Not repeated in this pass: the **47 scoped Pages checks** under `/vaayana/`, the 1440-pixel/390-pixel visual inspection, the automated accessibility scan, and the opt-in live Open Library and model checks. The results below are from those earlier runs.
 
-The dependency audit on the same day reported **7 findings: 3 high and 4 moderate**, none critical, all in install-time, build, or test tooling (`tar`, `ws`, `minimatch`, `terser`, `glob`, `workbox-build`, `vite-plugin-pwa`). See the README's **Verification limits** for details.
+The dependency audit on the same day, after the `minimatch` and `terser` updates merged, reported **5 findings: 2 high and 3 moderate**, none critical, all in install-time, build, or test tooling (`tar`, `ws`, `glob`, `workbox-build`, `vite-plugin-pwa`). See the README's **Verification limits** for details.
 
 ## Cover review release (2026-11-30)
 
