@@ -8,6 +8,7 @@ import { parseCoverQuery } from '../services/covers';
 import { CoverLinkError, downloadCoverLink, pastedPicture } from '../services/cover-link';
 import { candidateKey } from '../domain/cover-options';
 import { BookCover, ErrorMessage } from './ui';
+import { ScanIsbn } from './ScanIsbn';
 
 /** The option key of the cover the book shows now, so that option can be marked "Current". */
 function currentKey(book: Book): string | undefined {
@@ -69,7 +70,7 @@ export function BookCoverPhoto({ book, notify, covers = true }: { book: Book; no
    * Search Open Library (and Google Books, if a key is saved) for this book.
    * Works when the book already has a fetched cover. Nothing changes until an option is chosen.
    */
-  async function search() {
+  async function search(typed = query) {
     setError(''); setFound(undefined); setMissing(new Set());
     // Your photo is always shown first, so a found cover would not be visible.
     if (uploaded) { setError('Remove your photo first. Your photo is always shown before found covers.'); return; }
@@ -82,7 +83,7 @@ export function BookCoverPhoto({ book, notify, covers = true }: { book: Book; no
       // The lookup only needs the book and its details; the attempt ID comes from the new lookup.
       const start: CoverReviewEntry = { target, attemptId: '', queryFingerprint: target.queryFingerprint, expectedCoverRevision: target.coverRevision,
         candidates: [], decision: 'pending', status: 'running' };
-      const parsed = parseCoverQuery(query);
+      const parsed = parseCoverQuery(typed);
       const result = await fetchCoverReviewOptions(start, abort.signal, parsed);
       if (abort.signal.aborted) return;
       if (!result.applied) throw new CoverReviewError('This book changed during the search. Try again.');
@@ -124,6 +125,8 @@ export function BookCoverPhoto({ book, notify, covers = true }: { book: Book; no
     <div className="inline-form cover-search-query">
       <input type="search" aria-label="Find cover by ISBN, ASIN, or title" placeholder="Optional: ISBN, ASIN, or title and author" value={query} disabled={searching}
         onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void search(); } }} />
+      {/* Scanning fills in the ISBN and searches right away. */}
+      <ScanIsbn label="Scan the book barcode" disabled={busy || searching} onIsbn={isbn => { setQuery(isbn); void search(isbn); }} />
     </div>
     <form className="inline-form cover-link-form" onSubmit={event => { event.preventDefault(); void fromLink(); }}>
       <input type="url" inputMode="url" aria-label="Picture link" placeholder="Paste a picture or its link" value={link} disabled={busy}

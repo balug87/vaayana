@@ -108,9 +108,48 @@ test('a picture link from Amazon is stored like an uploaded photo; other sites a
   } finally { network.releaseAll(); }
 });
 
+/** A fake camera and barcode reader that sees one ISBN, for browsers in tests that have neither. */
+function fakeScanner(page: Page, code: string) {
+  return page.addInitScript(value => {
+    Object.defineProperty(window, 'BarcodeDetector', { configurable: true, value: class {
+      static async getSupportedFormats() { return ['ean_13']; }
+      async detect() { return [{ rawValue: value, format: 'ean_13' }]; }
+    } });
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => {
+      const canvas = document.createElement('canvas'); canvas.width = 64; canvas.height = 48;
+      canvas.getContext('2d')!.fillRect(0, 0, 64, 48);
+      return canvas.captureStream(5);
+    } } });
+  }, code);
+}
+
+test('scanning a barcode fills in the ISBN and searches covers', async ({ page, context, baseURL }) => {
+  await fakeScanner(page, isbn);
+  const { network } = await prepare(page, context, baseURL!);
+  try {
+    await region(page).getByRole('button', { name: 'Scan barcode', exact: true }).click();
+    await expect(region(page)).toContainText(`Results for ISBN ${isbn}.`);
+    await expect(region(page).getByRole('searchbox', { name: `Search covers for ${title}` })).toHaveValue(isbn);
+    await expect(region(page).getByRole('article', { name: `Cover option 1 for ${title}` })).toContainText('ISBN matches this edition');
+    await expect(region(page).getByRole('group', { name: `Scan the barcode of ${title}` })).toHaveCount(0);
+    expectReviewPrivacy(network);
+  } finally { network.releaseAll(); }
+});
+
+test('without a barcode reader there is no scan button, and typing the ISBN still works', async ({ page, context, baseURL }) => {
+  await page.addInitScript(() => { delete (window as { BarcodeDetector?: unknown }).BarcodeDetector; });
+  const { network } = await prepare(page, context, baseURL!);
+  try {
+    await expect(region(page).getByRole('searchbox', { name: `Search covers for ${title}` })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Scan barcode', exact: true })).toHaveCount(0);
+    expectReviewPrivacy(network);
+  } finally { network.releaseAll(); }
+});
+
 test.describe('on an iPhone-sized touch screen', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   test('the search field and picture link fit and work', async ({ page, context, baseURL }) => {
+    await fakeScanner(page, isbn);
     const { network } = await prepare(page, context, baseURL!);
     try {
       const search = region(page).getByRole('searchbox', { name: `Cover search for ${title}` });
