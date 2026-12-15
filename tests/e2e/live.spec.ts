@@ -165,7 +165,8 @@ test('LIVE consented MiniLM initialization, real local rerank, cached re-enable 
     await expect(page.getByRole('heading', { name: 'Decisions in Practice', exact: true })).toBeVisible();
     const rerankStarted = Date.now();
     await page.getByRole('button', { name: 'Use semantic matching', exact: true }).click();
-    await expect(page.getByText('LOCAL SEMANTIC MATCH', { exact: true })).toBeVisible({ timeout: 20000 });
+    // The redesign (25ffdb7) dropped the "Local semantic match" label; the reranked reason is the visible sign now.
+    await expect(page.getByText(/Reranked by on-device semantic similarity/)).toBeVisible({ timeout: 20000 });
     report.realRerankWallMs = Date.now() - rerankStarted;
     await page.screenshot({ path: 'docs/qa/live-semantic.png', fullPage: true });
     await page.reload();

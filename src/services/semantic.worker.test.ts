@@ -4,7 +4,7 @@ import type { WorkerReply, WorkerRequest } from './semantic-info';
 
 const mocks = vi.hoisted(() => ({
   pipeline: vi.fn(),
-  env: { version: '3.8.1', allowLocalModels: false, allowRemoteModels: true, useBrowserCache: false, useFSCache: false, useCustomCache: false, customCache: undefined as unknown, backends: { onnx: { wasm: {} } } },
+  env: { version: '4.3.2', allowLocalModels: false, allowRemoteModels: true, useBrowserCache: false, useFSCache: false, useCustomCache: false, customCache: undefined as unknown, backends: { onnx: { wasm: {} } } },
 }));
 vi.mock('@huggingface/transformers', () => mocks);
 afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); mocks.pipeline.mockReset(); mocks.env.useCustomCache = false; mocks.env.customCache = undefined; });
