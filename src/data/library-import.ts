@@ -368,6 +368,8 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
 
   const deferred: { book: ExternalBook; candidates: WorkState[]; possible?: WorkState }[] = [];
   const outcomes: Outcome[] = [];
+  /** Outcome positions per existing work, so two files touching one book count it once. */
+  const touched = new Map<ID, number[]>();
   for (const book of books) {
     let match: { state: WorkState; editionId?: ID; rule: LibraryMatchRule } | undefined;
     for (const [scheme, value] of identifiersOf(book)) {
@@ -375,7 +377,7 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
       if (found && states.has(found.workId)) { match = { state: states.get(found.workId)!, editionId: found.editionId, rule: scheme as LibraryMatchRule }; break; }
     }
     if (book.attachOnly) {
-      if (match) { const changed = await merge(match.state, book, match.editionId); outcomes.push(match.state.isNew ? 'merged-new' : changed ? 'updated' : 'unchanged'); }
+      if (match) { const changed = await merge(match.state, book, match.editionId); outcomes.push(match.state.isNew ? 'merged-new' : changed ? 'updated' : 'unchanged'); touched.set(match.state.workId, [...(touched.get(match.state.workId) ?? []), outcomes.length - 1]); }
       else outcomes.push('unmatched');
       continue;
     }
@@ -393,6 +395,7 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
       const changed = await merge(match.state, book, match.editionId);
       listMatch(book, match.state, match.rule);
       outcomes.push(match.state.isNew ? 'merged-new' : changed ? 'updated' : 'unchanged');
+      touched.set(match.state.workId, [...(touched.get(match.state.workId) ?? []), outcomes.length - 1]);
       continue;
     }
     const keys = authorKeys(book.authors);
@@ -429,6 +432,12 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
     };
     preview.conflicts.push(conflict);
     await create(book, conflictId, deletedRevisions);
+  }
+  for (const positions of touched.values()) {
+    const updated = positions.filter((position) => outcomes[position] === 'updated');
+    // Counted in books: one updated book is one update, and its other entries are not "already up to date".
+    for (const position of positions) if (outcomes[position] === 'unchanged' && updated.length) outcomes[position] = 'merged-new';
+    for (const position of updated.slice(1)) outcomes[position] = 'merged-new';
   }
   for (const outcome of outcomes) if (outcome === 'added' || outcome === 'updated' || outcome === 'unchanged') preview.counts[outcome]++;
   if (keptRemoved) preview.warnings.push(`${keptRemoved} ${keptRemoved === 1 ? 'record you removed' : 'records you removed'} after an earlier import (such as a format, rating or note) will stay removed.`);

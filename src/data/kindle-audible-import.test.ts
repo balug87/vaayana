@@ -1,18 +1,20 @@
 import 'fake-indexeddb/auto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { LibraryImportPreview } from '../domain/types';
 import { db } from './db';
 import { addBook, getSnapshot } from './library';
-import { commitImport, exportBackup, previewLibraryImport } from './backup';
+import { cancelImport, commitImport, exportBackup, previewLibraryImport } from './backup';
 import { parseBackup } from './backup-validation';
 
 const fixture = (path: string, name = path.split('/').at(-1)!) => ({ name, blob: new Blob([readFileSync(join(__dirname, 'fixtures', path))]) });
-const preview = async (...files: ReturnType<typeof fixture>[]) => await previewLibraryImport(files) as LibraryImportPreview;
+const tokens: string[] = [];
+const preview = async (...files: ReturnType<typeof fixture>[]) => { const staged = await previewLibraryImport(files) as LibraryImportPreview; tokens.push(staged.token); return staged; };
 const book = async (title: RegExp) => (await getSnapshot()).books.filter((item) => title.test(item.title));
 async function fresh() { db.close(); await db.delete(); await db.open(); }
 beforeEach(fresh);
+afterEach(() => { for (const token of tokens.splice(0)) cancelImport(token); });
 
 describe('Amazon "Request your data" export', () => {
   it('reads the whole ZIP, including a nested ZIP, and ignores unrelated Amazon files', async () => {
@@ -92,6 +94,7 @@ describe('Libation and audible-cli exports', () => {
   it('accepts audible-cli JSON', async () => {
     const json = JSON.stringify([{ asin: 'B0FAKEA003', title: 'The Glass Allotment', authors: 'Rowan Achebe-Lind', narrators: 'Invented Voice', runtime_length_min: 300, is_finished: false, percent_complete: 0 }]);
     const staged = await previewLibraryImport([{ name: 'library.json', blob: new Blob([json]) }]) as LibraryImportPreview;
+    tokens.push(staged.token);
     expect(staged.files[0].description).toBe('audible-cli Audible library export');
   });
 });
@@ -107,6 +110,13 @@ describe('one book owned in several formats', () => {
     expect(lanterns[0].editions).toHaveLength(3);
     const again = await preview(fixture('amazon-export.zip'));
     expect(again.alreadyImported).toBe(true);
+  });
+
+  it('counts a book you own once when several files in one import update it', async () => {
+    await addBook({ title: 'The Lantern Cartographer', authors: ['Mira Okonkwo-Hale'], formats: ['physical'] });
+    const staged = await preview(fixture('amazon-export.zip'), fixture('libation-library.csv'));
+    expect(staged.counts).toEqual({ added: 2, updated: 1, unchanged: 0, deleted: 0 });
+    expect(await commitImport(staged.token)).toMatchObject({ added: 2, updated: 1 });
   });
 
   it('rejects an archive with nothing it recognises', async () => {
