@@ -51,7 +51,7 @@ export function ImportReview({ preview, decisions, reviewed, busy, onDefaultsCha
   </div>;
 }
 
-const RULE_NAMES: Record<LibraryMatchRule, string> = { isbn: 'same ISBN', asin: 'same ASIN', goodreads: 'same Goodreads ID', 'title-author': 'same title and author' };
+const RULE_NAMES: Record<LibraryMatchRule, string> = { isbn: 'same ISBN', asin: 'same ASIN', goodreads: 'same Goodreads ID', 'title-author': 'same title and author', 'title-only': 'same title; the file has no author' };
 function LibraryImportReview({ preview, decisions, reviewed, busy, onDecision, onReviewed, onBackup, onCancel, onCommit }: {
   preview: LibraryImportPreview; decisions: ImportDecisions; reviewed: boolean; busy: boolean;
   onDecision: (id: string, decision: 'keep-local' | 'use-import') => void; onReviewed: (reviewed: boolean) => void;
@@ -68,7 +68,7 @@ function LibraryImportReview({ preview, decisions, reviewed, busy, onDecision, o
     <div className="import-counts">{(Object.keys(labels) as (keyof typeof labels)[]).map(name => <div key={name}><strong>{preview.counts[name]}</strong><span>{labels[name]}</span></div>)}</div>
     {existing.length > 0 && <details className="import-matches" open={existing.length <= 8}><summary>{existing.length}{preview.matchesTruncated ? '+' : ''} matched to books you already have</summary><ul>{existing.map((match, index) => <li key={index}>{match.incomingTitle} <span aria-hidden="true">→</span><span className="visually-hidden">matched to</span> {match.existingTitle} <small>({RULE_NAMES[match.rule]})</small></li>)}</ul></details>}
     {repeated.length > 0 && <details className="import-matches"><summary>{repeated.length} combined because they appear more than once in these files</summary><ul>{repeated.map((match, index) => <li key={index}>{match.incomingTitle} <span aria-hidden="true">→</span><span className="visually-hidden">matched to</span> {match.existingTitle} <small>({RULE_NAMES[match.rule]})</small></li>)}</ul></details>}
-    <p className="small-print">Books are matched by ISBN, ASIN or Goodreads ID first, then by the same main title with at least one shared author surname. A match adds the new copy, dates and rating to the book you have; your edits, notes and existing reading history stay as they are.</p>
+    <p className="small-print">Books are matched by ISBN, ASIN or Goodreads ID first, then by the same full title, subtitle included, with at least one shared author surname. Files without authors, such as Kindle exports, match a single book with the same title. A match adds the new copy, dates and rating to the book you have; your edits, notes and existing reading history stay as they are.</p>
     {preview.conflicts.length > 0 && <p className="small-print">Counts above exclude entries awaiting a decision. Each one is skipped unless you choose otherwise.</p>}
     {preview.conflicts.map(conflict => <label className="import-conflict" key={conflict.id}>
       <strong>{conflict.entryTitle}: {conflict.kind === 'deleted' ? 'keep deleted or restore?' : conflict.mergeInto ? 'same book or another volume?' : 'possible duplicate'}</strong>

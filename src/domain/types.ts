@@ -229,7 +229,7 @@ export interface CatalogImportPreview extends ImportPreviewBase {
 /** Reading-library exports Vaayana can read. */
 export type LibrarySourceKind = 'goodreads' | 'epub' | 'kindle' | 'audible';
 /** Why an incoming book was attached to a book that already exists. */
-export type LibraryMatchRule = 'isbn' | 'asin' | 'goodreads' | 'title-author';
+export type LibraryMatchRule = 'isbn' | 'asin' | 'goodreads' | 'title-author' | 'title-only';
 export interface LibraryImportMatch { incomingTitle: string; existingTitle: string; rule: LibraryMatchRule; sameImport: boolean; }
 export interface LibraryImportFile { name: string; source: LibrarySourceKind; description: string; rows: number; }
 export interface LibraryImportPreview extends ImportPreviewBase {

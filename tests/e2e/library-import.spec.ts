@@ -86,3 +86,24 @@ test('several EPUB files import together, each with its embedded cover prepared 
   await expect(detail.getByText(/Digital · 1 edition · ISBN 9798000000045/)).toBeVisible();
   await expect(detail.locator('img').first()).toBeVisible();
 });
+
+test('a paperback plus the Amazon export ZIP plus a Libation export ends up as one book with three formats', async ({ page }) => {
+  await page.goto('./');
+  await addManual(page, 'The Lantern Cartographer', ['Physical'], undefined, 'Mira Okonkwo-Hale');
+  await closeDetail(page);
+  await navigate(page, 'Settings');
+  await page.getByLabel('Import reading library files', { exact: true }).setInputFiles([
+    { name: 'amazon-export.zip', mimeType: 'application/zip', buffer: fixture('amazon-export.zip') },
+    { name: 'libation-library.csv', mimeType: 'text/csv', buffer: fixture('libation-library.csv') },
+  ]);
+  await expect(page.getByText('5 Amazon Kindle files', { exact: true })).toBeVisible();
+  await expect(page.getByText('libation-library.csv', { exact: true })).toBeVisible();
+  await expect(page.locator('.import-matches').first()).toContainText('The Lantern Cartographer');
+  await commit(page);
+  await navigate(page, 'Library');
+  await expect(page.getByRole('button', { name: /Lantern Cartographer/ })).toHaveCount(1);
+  await page.getByRole('button', { name: /Lantern Cartographer/ }).first().click();
+  const detail = page.getByRole('dialog', { name: 'The Lantern Cartographer', exact: true });
+  await expect(detail.getByText(/Physical \+ Digital \+ Audiobook · 3 editions/)).toBeVisible();
+  await expect(detail.getByText('Finished', { exact: true }).first()).toBeVisible();
+});
