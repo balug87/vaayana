@@ -230,7 +230,7 @@ test('opt-in covers existing and newly imported books, skips uncertainty and nev
   expect(exported.entities.coverStates.filter(state => state.provider)).toHaveLength(2);
   expect(exported.entities.sessions).toEqual(before.entities.sessions);
   expect(exported.entities.notes).toEqual(before.entities.notes);
-  expect(exported.schemaVersion).toBe(3);
+  expect(exported.schemaVersion).toBe(4);
   expect(exported.formatVersion).toBe(1);
   expect(network.queries).not.toContain('Synthetic Unknown Cover Author');
   expect(new Set(network.queries).size).toBe(network.queries.length);
@@ -534,7 +534,7 @@ test('an imported book deletion prevents the pending provider answer from recrea
       await page.getByRole('button', { name: 'Commit safe merge', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Review import before writing', exact: true })).not.toBeVisible();
       if (snapshot === 'before') {
-        expect((await exportBackup(page)).document.schemaVersion).toBe(3);
+        expect((await exportBackup(page)).document.schemaVersion).toBe(4);
         await enableAutomaticCovers(page);
         await expect.poll(() => network.queries.length).toBe(1);
       }
@@ -585,7 +585,7 @@ test.describe('portable local cover photos', () => {
     }
     await closeDetail(page);
     const exported = await exportBackup(page);
-    expect(exported.document.schemaVersion).toBe(3);
+    expect(exported.document.schemaVersion).toBe(4);
     expect(exported.document.formatVersion).toBe(1);
     expect(exported.document.entities.coverStates).toEqual(saved.entities.coverStates);
     expect(exported.text).not.toContain('synthetic-local-photo-marker');

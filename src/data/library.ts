@@ -5,7 +5,7 @@ import type {
 } from '../domain/types';
 import { LAYERS } from '../domain/layers';
 import { db, DEFAULT_SETTINGS, getMeta, mutate, readEntities, removeEntity, stamp } from './db';
-import { assert, METADATA_FIELDS, normalizeIsbn, positive, safeUrl, STATUSES, textValue, validDate, validateMetadata } from './validation';
+import { assert, BOOK_FORMATS, isBookFormat, METADATA_FIELDS, normalizeIsbn, positive, safeUrl, STATUSES, textValue, validDate, validateMetadata } from './validation';
 import { validateCandidate } from './backup-validation';
 import { describeCover } from './covers';
 export { normalizeIsbn } from './validation';
@@ -111,7 +111,7 @@ export async function addBook(input: AddBookInput): Promise<ID> {
     if (candidate?.editionId) await putIdentifier(edition.id, 'edition', 'open-library-edition', candidate.editionId);
     for (const isbn of isbns) await putIdentifier(edition.id, 'edition', 'isbn', isbn);
     const formats = input.formats ?? ['physical'];
-    assert(formats.every((format) => format === 'physical' || format === 'digital'), 'Unknown holding format.');
+    assert(formats.every(isBookFormat), 'Unknown holding format.');
     const holdings = await db.entity('holdings').where('editionId').equals(edition.id).toArray();
     for (const format of new Set(formats)) if (!holdings.some((holding) => holding.format === format)) {
       await db.entity('holdings').add(stamp({ workId: work.id, editionId: edition.id, format, ...(input.sourceUrl ? { sourceUrl: input.sourceUrl } : {}) }));
@@ -142,7 +142,7 @@ async function updateBookInternal(workId: ID, patch: UpdateBookInput) {
     await db.entity('fieldOverrides').put(stamp({ workId, editionId: edition.id, field: field as keyof MetadataFields, value: value as string | string[] | number }, previous));
   }
   if (patch.formats) {
-    assert(patch.formats.every((format) => format === 'physical' || format === 'digital'), 'Unknown format.');
+    assert(patch.formats.every(isBookFormat), 'Unknown format.');
     const holdings = await db.entity('holdings').where('editionId').equals(edition.id).toArray();
     for (const holding of holdings) if (!patch.formats.includes(holding.format)) await removeEntity('holdings', holding.id);
     for (const format of new Set(patch.formats)) if (!holdings.some((holding) => holding.format === format)) await db.entity('holdings').add(stamp({ workId, editionId: edition.id, format }));
@@ -428,7 +428,7 @@ export async function getSnapshot(): Promise<LibrarySnapshot> {
       const activeTags = entities.tags.filter((tag) => !tag.archived);
       const identifiers = entities.identifiers.filter((item) => item.entityId === work.id || item.entityId === edition.id);
       return { ...metadata, cover: describeCover(covers.get(work.id), metadata.coverId), id: work.id, workId: work.id, editionId: edition.id, editions, holdings,
-        formats: (['physical', 'digital'] as const).filter((format) => holdings.some((item) => item.format === format)), isbn: identifiers.find((item) => item.scheme === 'isbn')?.value,
+        formats: BOOK_FORMATS.filter((format) => holdings.some((item) => item.format === format)), isbn: identifiers.find((item) => item.scheme === 'isbn')?.value,
         workKey: identifiers.find((item) => item.scheme === 'open-library-work')?.value,
         editionKey: identifiers.find((item) => item.scheme === 'open-library-edition')?.value,
         status: cycle?.status ?? work.initialStatus ?? 'to-read', cycleId: cycle?.id,

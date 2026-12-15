@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { Check, RefreshCw, Plus, Trash2, Bookmark, ArrowUpRight } from 'lucide-react';
-import type { Book, BookFormat, LayerAssignment, LayerId, LibrarySnapshot, MetadataCandidate, MetadataDiff, ReadingSession, ReadingStatus } from '../domain/types';
+import type { Book, LayerAssignment, LayerId, LibrarySnapshot, MetadataCandidate, MetadataDiff, ReadingSession, ReadingStatus } from '../domain/types';
 import { LAYERS } from '../domain/layers';
 import * as repository from '../data/repository';
 import { refreshMetadata, searchBooks } from '../services';
-import { BookCover, ErrorMessage, ExternalLink, Modal, Progress, STATUS_NAMES } from './ui';
+import { BookCover, ErrorMessage, ExternalLink, FORMAT_NAMES, FORMAT_ORDER, Modal, Progress, STATUS_NAMES } from './ui';
 import { useSyncedDraft } from '../hooks/useSyncedDraft';
 import { bookDetailsPatch, metadataLookupQuery } from '../ui/bookDetailsPatch';
 import { BookCoverPhoto } from './BookCoverPhoto';
@@ -53,13 +53,13 @@ export default function BookDetail({ book, snapshot, onClose, notify }: { book: 
   const sessions = snapshot.sessions.filter(s => s.workId === book.id).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
   const history = snapshot.statusEvents.filter(s => s.workId === book.id).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
   return <Modal title={book.title} onClose={onClose} wide>
-    <div className="detail-hero"><BookCover book={book} covers={snapshot.settings.onlineAccess && snapshot.settings.loadCovers} /><div><span className={`status-pill ${book.status}`}>{STATUS_NAMES[book.status]}</span><p className="detail-author">{book.authors.join(', ') || 'Unknown author'}</p><p className="muted">{book.publisher || 'Publisher unknown'}{book.publishedDate && ` · ${book.publishedDate}`}</p><p className="small-print">{book.formats.length ? book.formats.map(f => f === 'physical' ? 'Physical' : 'Digital').join(' + ') : 'No owned copy'} · {book.editions.length} edition{book.editions.length === 1 ? '' : 's'}{book.isbn && ` · ISBN ${book.isbn}`}</p><Progress book={book} /></div></div>
+    <div className="detail-hero"><BookCover book={book} covers={snapshot.settings.onlineAccess && snapshot.settings.loadCovers} /><div><span className={`status-pill ${book.status}`}>{STATUS_NAMES[book.status]}</span><p className="detail-author">{book.authors.join(', ') || 'Unknown author'}</p><p className="muted">{book.publisher || 'Publisher unknown'}{book.publishedDate && ` · ${book.publishedDate}`}</p><p className="small-print">{book.formats.length ? book.formats.map(f => FORMAT_NAMES[f]).join(' + ') : 'No owned copy'} · {book.editions.length} edition{book.editions.length === 1 ? '' : 's'}{book.isbn && ` · ISBN ${book.isbn}`}</p><Progress book={book} /></div></div>
     <div className="tabs detail-tabs" role="tablist" aria-label="Book sections">{['Details', 'Reading', 'Notes', 'Sources'].map(name => <button key={name} role="tab" aria-selected={tab === name} onClick={() => { setTab(name); setError(''); }}>{name}</button>)}</div>
     <ErrorMessage message={error} />
     {tab === 'Details' && <BookCoverPhoto book={book} notify={notify} covers={snapshot.settings.onlineAccess && snapshot.settings.loadCovers} />}
     {tab === 'Details' && <form className="book-form" onSubmit={saveDetails}>
       <div className="form-grid"><label className="full">Title<input required value={title} onChange={e => setTitle(e.target.value)} /></label><label className="full">Author<input value={author} onChange={e => setAuthor(e.target.value)} /></label><label>Page count<input type="number" min="1" max="1000000" value={pages} onChange={e => setPages(e.target.value)} /></label><label>Primary Layer<select value={primary} onChange={e => setPrimary(e.target.value)}><option value="">Unknown / unassigned</option>{LAYERS.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label></div>
-      <fieldset><legend>Your formats</legend><div className="choice-row">{(['physical', 'digital'] as BookFormat[]).map(f => <label key={f} className="choice-chip"><input type="checkbox" checked={formats.includes(f)} onChange={e => setFormats(e.target.checked ? [...formats, f] : formats.filter(v => v !== f))} />{f === 'physical' ? 'Physical' : 'Digital'}</label>)}</div></fieldset>
+      <fieldset><legend>Your formats</legend><div className="choice-row">{FORMAT_ORDER.map(f => <label key={f} className="choice-chip"><input type="checkbox" checked={formats.includes(f)} onChange={e => setFormats(e.target.checked ? [...formats, f] : formats.filter(v => v !== f))} />{FORMAT_NAMES[f]}</label>)}</div></fieldset>
       <label>Reading purpose<input value={purpose} maxLength={1000} onChange={e => setPurpose(e.target.value)} placeholder="Optional" /></label>
       <fieldset><legend>Secondary Layers (optional)</legend><div className="layer-checkboxes">{LAYERS.filter(l => l.id !== primary).map(l => <label key={l.id}><input type="checkbox" checked={secondary.includes(l.id)} onChange={e => setSecondary(e.target.checked ? [...secondary, l.id] : secondary.filter(id => id !== l.id))} /><span><strong>{l.name}</strong><small>{l.purpose}</small></span></label>)}</div></fieldset>
       <div className="form-grid"><label>Classification confidence<select value={layerLabel} onChange={e => setLayerLabel(e.target.value as LayerAssignment['label'])}><option value="user-selected">User selected / confirmed</option><option value="tentative">Tentative</option><option value="needs-review">Needs review</option></select></label><label>Classification rationale<input value={layerEvidence} maxLength={1000} placeholder="What supports this purpose?" onChange={e => setLayerEvidence(e.target.value)} /></label></div>

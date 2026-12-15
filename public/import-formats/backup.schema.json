@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "urn:vaayana:import:backup",
-  "title": "Vaayana canonical backup, format 1 / schema 1, 2 or 3",
+  "title": "Vaayana canonical backup, format 1 / schema 1, 2, 3 or 4",
   "description": "Export this format from Vaayana rather than constructing it manually. This schema defines allowed fields and local shapes. Import additionally enforces 20 MiB UTF-8, 50000 total owned records, 100000 total provenance records, UTF-16 text lengths/depth/hostile-key rules, UUID/ISBN semantics, unique identities, normalized tags, relationships, goal/calendar validity, revision ancestry and safe URL parsing. Canonical backups are never reinterpreted as external catalogs.",
   "type": "object",
   "additionalProperties": false,
@@ -25,7 +25,8 @@
       "enum": [
         1,
         2,
-        3
+        3,
+        4
       ]
     },
     "exportId": {
@@ -249,7 +250,8 @@
           "schemaVersion": {
             "enum": [
               2,
-              3
+              3,
+              4
             ]
           }
         }
@@ -270,7 +272,10 @@
       "if": {
         "properties": {
           "schemaVersion": {
-            "const": 3
+            "enum": [
+              3,
+              4
+            ]
           }
         }
       },
@@ -295,6 +300,52 @@
                       "properties": {
                         "autoFetchCovers": false
                       }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schemaVersion": {
+            "enum": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "entities": {
+            "properties": {
+              "holdings": {
+                "items": {
+                  "properties": {
+                    "format": {
+                      "enum": [
+                        "physical",
+                        "digital"
+                      ]
+                    }
+                  }
+                }
+              },
+              "identifiers": {
+                "items": {
+                  "properties": {
+                    "scheme": {
+                      "enum": [
+                        "isbn",
+                        "open-library-work",
+                        "open-library-edition"
+                      ]
                     }
                   }
                 }
@@ -835,7 +886,9 @@
           "enum": [
             "isbn",
             "open-library-work",
-            "open-library-edition"
+            "open-library-edition",
+            "asin",
+            "goodreads"
           ]
         },
         "value": {
@@ -900,6 +953,44 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "scheme": {
+                "const": "asin"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "entityType": {
+                "const": "edition"
+              },
+              "value": {
+                "pattern": "^[A-Z0-9]{10}$"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scheme": {
+                "const": "goodreads"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "entityType": {
+                "const": "edition"
+              },
+              "value": {
+                "pattern": "^[1-9][0-9]{0,11}$"
+              }
+            }
+          }
         }
       ]
     },
@@ -945,7 +1036,8 @@
         "format": {
           "enum": [
             "physical",
-            "digital"
+            "digital",
+            "audio"
           ]
         },
         "sourceUrl": {

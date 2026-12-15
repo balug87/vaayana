@@ -1,4 +1,4 @@
-import type { CatalogImportOptions, ImportDecisions, ImportPreview } from '../domain/types';
+import type { BookFormat, CatalogImportOptions, ImportDecisions, ImportPreview } from '../domain/types';
 
 export function ImportReview({ preview, decisions, reviewed, busy, onDefaultsChange, onDecision, onReviewed, onBackup, onCancel, onCommit }: {
   preview: ImportPreview;
@@ -24,7 +24,7 @@ export function ImportReview({ preview, decisions, reviewed, busy, onDefaultsCha
       {preview.source.notes !== undefined && <div className="catalog-source-note"><strong>Catalog source notes (not your reading notes)</strong><p>{preview.source.notes}</p></div>}
       <div className="form-grid">
         <label>Starting shelf for new catalog books<select disabled={busy} value={preview.defaults.status} onChange={e => onDefaultsChange({ ...preview.defaults, status: e.target.value as 'to-read' | 'wishlist' })}><option value="to-read">To read</option><option value="wishlist">Wishlist</option></select></label>
-        <label>Owned formats for new catalog books<select disabled={busy} value={preview.defaults.formats.length === 2 ? 'both' : preview.defaults.formats[0] ?? 'unknown'} onChange={e => onDefaultsChange({ ...preview.defaults, formats: e.target.value === 'both' ? ['physical', 'digital'] : e.target.value === 'unknown' ? [] : [e.target.value as 'physical' | 'digital'] })}><option value="unknown">Unknown / no copy specified</option><option value="physical">Physical</option><option value="digital">Digital</option><option value="both">Physical + digital</option></select></label>
+        <label>Owned formats for new catalog books<select disabled={busy} value={preview.defaults.formats.length === 2 && preview.defaults.formats.includes('physical') && preview.defaults.formats.includes('digital') ? 'both' : preview.defaults.formats[0] ?? 'unknown'} onChange={e => onDefaultsChange({ ...preview.defaults, formats: e.target.value === 'both' ? ['physical', 'digital'] : e.target.value === 'unknown' ? [] : [e.target.value as BookFormat] })}><option value="unknown">Unknown / no copy specified</option><option value="physical">Physical</option><option value="digital">Digital</option><option value="audio">Audiobook</option><option value="both">Physical + digital</option></select></label>
       </div>
       <p className="small-print">These choices apply only to new books. Existing edits, holdings, notes, and reading history stay unchanged. Changing a choice creates a fresh preview and resets your review.</p>
     </>}

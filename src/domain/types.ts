@@ -1,6 +1,8 @@
 export type ID = string;
 export type ReadingStatus = 'wishlist' | 'to-read' | 'reading' | 'paused' | 'finished' | 'abandoned';
-export type BookFormat = 'physical' | 'digital';
+export type BookFormat = 'physical' | 'digital' | 'audio';
+/** ASIN and Goodreads IDs are edition-level product identifiers from external library exports. */
+export type IdentifierScheme = 'isbn' | 'open-library-work' | 'open-library-edition' | 'asin' | 'goodreads';
 export type LayerId = 'operating-system' | 'fuel' | 'hardware' | 'mind-expanding' | 'software-applications' | 'screensaver-sandbox';
 export type TagKind = 'topic' | 'purpose' | 'mood' | 'context';
 export type Origin = 'user' | 'provider' | 'rule' | 'model';
@@ -52,7 +54,7 @@ export interface CatalogSource {
   unverified: true;
 }
 export interface Edition extends Revision { workId: ID; metadata: MetadataFields; catalogProvenance?: CatalogEntryProvenance[]; }
-export interface Identifier extends Revision { entityId: ID; entityType: 'work' | 'edition'; scheme: 'isbn' | 'open-library-work' | 'open-library-edition'; value: string; }
+export interface Identifier extends Revision { entityId: ID; entityType: 'work' | 'edition'; scheme: IdentifierScheme; value: string; }
 export interface Holding extends Revision { workId: ID; editionId: ID; format: BookFormat; sourceUrl?: string; }
 export interface MetadataSnapshot extends Revision { workId: ID; editionId: ID; candidate: MetadataCandidate; acceptedAt: string; }
 export interface FieldOverride extends Revision { workId: ID; editionId: ID; field: keyof MetadataFields; value: string | string[] | number; }

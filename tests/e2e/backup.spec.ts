@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { addManual, closeDetail, exportBackup, navigate } from './helpers';
+import { readFileSync } from 'node:fs';
 import { fileUpload, malformedBackups } from './fixtures';
 
 test.use({ serviceWorkers: 'block' });
@@ -14,7 +15,7 @@ test('backup preview is cancellable and repeated self-import does not duplicate 
   await closeDetail(page);
   const first = await exportBackup(page);
   expect(first.document.formatVersion).toBe(1);
-  expect(first.document.schemaVersion).toBe(3);
+  expect(first.document.schemaVersion).toBe(4);
   expect(first.document.entities.works).toHaveLength(1);
   await page.getByLabel('Import backup or catalog', { exact: true }).setInputFiles(fileUpload('library.json', first.text));
   await expect(page.getByRole('heading', { name: 'Review import before writing' })).toBeVisible();
@@ -106,4 +107,21 @@ test('older backup cannot silently resurrect a deleted reading session', async (
   const after = await exportBackup(page);
   expect(after.document.entities.sessions).toHaveLength(0);
   expect(after.document.entities.tombstones.some(tombstone => tombstone.table === 'sessions')).toBe(true);
+});
+
+test('an unedited schema 3 backup from an older app still imports', async ({ page }) => {
+  const text = readFileSync(new URL('../../src/data/fixtures/backup-schema3.example.json', import.meta.url), 'utf8');
+  const original = JSON.parse(text);
+  expect(original.schemaVersion).toBe(3);
+  await page.goto('./');
+  await navigate(page, 'Settings');
+  await page.getByLabel('Import backup or catalog', { exact: true }).setInputFiles(fileUpload('older-schema3.json', text));
+  await expect(page.getByText('Detected format: Vaayana backup')).toBeVisible();
+  await page.getByRole('checkbox', { name: 'I reviewed the merge and any restore decisions.', exact: true }).check();
+  await page.getByRole('button', { name: 'Commit safe merge', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Review import before writing' })).not.toBeVisible();
+  const after = await exportBackup(page);
+  expect(after.document.schemaVersion).toBe(4);
+  expect(after.document.entities.works.map((work: { title: string }) => work.title).sort()).toEqual(original.entities.works.map((work: { title: string }) => work.title).sort());
+  expect(after.document.entities.holdings).toEqual(original.entities.holdings);
 });
