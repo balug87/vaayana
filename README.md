@@ -56,23 +56,38 @@ Turning automatic fetching off stops its lookups and online cover images. Turnin
 
 ### Visually review uncertain covers
 
-1. Open **Covers** in the main navigation, or **Review cover options** on the shelf or in Settings. The count shows books needing a decision. Opening the page or reloading it does **not** search Open Library.
+1. Open **Covers** in the main navigation, the **covers to review** line on the shelf, or **Review cover options** in Settings. The count shows books needing a decision. The page has three tabs: **With options** (books that already have pictures to compare), **Needs review**, and **Skipped**. It opens on **With options** when any book has saved pictures; after that the tab stays where you put it. Opening the page or reloading it does **not** search Open Library or Google Books.
 2. Compare **Your saved book** with the picture, title, author, source link, and available publication information on each option. A work's first-publication year does not identify a particular edition. Work-level covers are labeled **edition not verified**; there is no invented confidence score or preselected choice.
 3. Choose **Approve cover** on the picture you want. Only its cover reference changes, never the book's title, authors, diary, ratings, or reading history. Uploaded photos are protected and do not enter this review list.
 
-The page shows **6 books at a time**, with **6 options initially** and **Show more cover options** up to **12 distinct pictures** per book. **Find options** explicitly refreshes one book; **Find options for these books** checks only the visible page, one book at a time. Older unmatched/ambiguous attempts may have no saved pictures: use **Find options** directly, without resetting your database or re-importing the catalog. Unknown-author searches are allowed only after this explicit action and carry a title-only warning. These alternatives are suggestions, not automatically verified matches.
+The page shows **6 books at a time**, with **6 options initially** and **Show more cover options** up to **12 distinct pictures** per book. Options whose picture does not exist are hidden; a book whose options all lack pictures says so. **Find options** explicitly refreshes one book; **Find options for these books** checks only the visible page, one book at a time. Older unmatched/ambiguous attempts may have no saved pictures: use **Find options** directly, without resetting your database or re-importing the catalog. Unknown-author searches are allowed only after this explicit action and carry a title-only warning. These alternatives are suggestions, not automatically verified matches.
 
 Manual review needs **Online lookup** and **Load book covers**, but does not require automatic fetching. **Enable online lookup and cover previews** enables only those two permissions, not automatic fetching or the optional AI model, and does not start a search. New searches and uncached pictures need internet. With both permissions still enabled, you can approve a previously saved option while offline. Turning either permission off removes online previews and blocks finding/approving; saved option text and **Skip this book** remain available.
 
 **Skip this book** moves it to **Skipped** and prevents automatic retries. It stays skipped across reloads until you explicitly choose **Find options again**. Options and skips are device-local and are not backed up; approved covers are included in normal backups. Editing a book, changing its cover, or adding a photo invalidates old choices rather than letting a stale card overwrite newer work.
 
-### Use your own cover photo
+### Google Books cover options (optional)
 
-Open an existing book → **Details → Your cover → Upload photo**. A custom photo always takes priority, including offline and when online cover loading is off. Use **Replace photo** to change it, or **Remove custom cover** to reveal the retained provider cover or placeholder. You do not need to add the book again.
+Open Library has no cover for some books. If you have your own Google Books API key, **Settings → Book covers → Google Books cover options** adds Google Books pictures as extra options. It is off until you save a key, and it needs **Online lookup** and **Load book covers** like the rest of cover review.
+
+- Google options are never applied automatically. They appear on the **Covers** page and under **Find cover** in a book, labeled **Google Books**, and change nothing until you choose one.
+- With a key saved, Vaayana asks Google whenever it looks for cover options: **Find options**, **Find cover**, and automatic fetching when Open Library has no confident match. If automatic fetching is on, saving or removing the key re-checks books without a cover straight away.
+- Each request sends the book's main title (without subtitle), its first author, your key, and this site's address. Google also sees ordinary network information such as your IP address. Requests run at most one per second. Notes, diary entries, ratings, and photos are never sent.
+- Pictures for Google options and approved Google covers load directly from Google's image server each time they are shown, with no page address attached. They are not stored by Vaayana, so an approved Google cover needs internet and **Load book covers** to appear.
+- A book shows at most **12 options**, with up to **4 from Google Books** after the Open Library ones.
+- The key stays in this browser's local storage. It is not exported in backups, so each device needs its own entry. **Remove key** turns Google Books off. An approved Google cover is kept as a Google Books volume ID, which is included in backups.
+- Use a key restricted to the address you open Vaayana from (for example `https://balug87.github.io/*`) and to the Books API. Google's quota and terms apply to your key.
+
+### Find a cover or use your own photo
+
+Open an existing book → **Details → Your cover**.
+
+- **Find cover** searches Open Library, and Google Books if a key is saved, for this one book. It also works when the book already has a fetched cover, so you can swap a poor picture for a better one. Choose **Use this cover** on the picture you want; the current one is marked **Current**. Nothing changes until you choose, and the found options also appear on the **Covers** page. It needs **Online lookup** and **Load book covers**. Remove your own photo first if you have one, because a photo is always shown before found covers.
+- **Upload photo** stores your own picture. A custom photo always takes priority, including offline and when online cover loading is off. Use **Replace photo** to change it, or **Remove custom cover** to reveal the retained provider cover or placeholder. You do not need to add the book again.
 
 Choose JPEG, PNG, or WebP, up to **10 MiB and 24 megapixels**. HEIC and SVG are not supported. The browser resizes it to at most **512 pixels**, re-encodes a JPEG toward **32 KiB** (hard maximum **64 KiB**), and discards original file metadata such as GPS and the file name. Normalized photos share an **8 MiB** budget and must fit the **20 MiB** full-backup limit. An invalid image, full storage, or a concurrent newer cover leaves the previous cover unchanged.
 
-Your photos stay in local browser storage and are included in exported backups. No photo is sent to Open Library, an AI service, or an application server. Automatic matching sends only book title/author or identifiers to Open Library; its image host also sees cover requests and ordinary network information such as your IP address. This feature does not start recommendations or download the optional AI model.
+Your photos stay in local browser storage and are included in exported backups. No photo is sent to Open Library, Google, an AI service, or an application server. Automatic matching sends only book title/author or identifiers to Open Library, and title/first author to Google Books if you saved a key; their image hosts also see cover requests and ordinary network information such as your IP address. This feature does not start recommendations or download the optional AI model.
 
 ## Import a book catalog or backup
 
@@ -97,7 +112,7 @@ All files are limited to **20 MiB of UTF-8 bytes**. Catalogs support up to **10,
 
 There is no account, telemetry, application backend, remote diary database, or automatic cross-device synchronization. Books, reading history, notes, personal ratings, tags, and Layer decisions live in IndexedDB, the browser's local database.
 
-Online lookup and cover loading start **off**. If enabled, Open Library sees the title/author/ISBN/topic query or cover request plus normal network information such as your IP address. External review sites see visits when you open their links. Optional model downloads contact Hugging Face and its asset hosts; local inference does not send the text to a remote AI service. All fonts and interface artwork are local/system assets.
+Online lookup and cover loading start **off**. If enabled, Open Library sees the title/author/ISBN/topic query or cover request plus normal network information such as your IP address. Google Books is contacted only after you save your own API key: Google then sees cover-option searches (main title, first author, your key, this site's address) and requests for Google cover pictures, plus your IP address. The key is kept in this browser only and is not in backups. External review sites see visits when you open their links. Optional model downloads contact Hugging Face and its asset hosts; local inference does not send the text to a remote AI service. All fonts and interface artwork are local/system assets.
 
 Local does **not** mean encrypted, backed up, or protected from someone sharing your unlocked browser profile. Browser eviction, storage clearing, private browsing, device loss, or origin changes can lose data. Installation and persistent-storage permission are not backups.
 
@@ -130,7 +145,7 @@ License/attribution sources and full copies are in `docs/THIRD_PARTY_NOTICES.md`
 
 Open Library supplies public metadata and available **Open Library reader rating** averages/counts with source dates. API requests are cached and throttled; automatic missing-cover lookup runs only after explicit opt-in. Coverage and cover-image rights are not guaranteed.
 
-Professional reviews, reader reviews, source rating aggregates, and your notes are separate. Save a review link only after checking it. **Search Goodreads** and **Find a Kirkus review** are search actions, not verified reviews. No scraping, fake snippets, invented consensus, or new Goodreads API-key promise. Full-text review aggregation remains a permission/licensing-gated extension, not a delivered free feature. Google Books is not used.
+Professional reviews, reader reviews, source rating aggregates, and your notes are separate. Save a review link only after checking it. **Search Goodreads** and **Find a Kirkus review** are search actions, not verified reviews. No scraping, fake snippets, invented consensus, or new Goodreads API-key promise. Full-text review aggregation remains a permission/licensing-gated extension, not a delivered free feature. Google Books is used only for optional cover options with your own key (see **Google Books cover options** above), never for metadata, ratings, reviews, or recommendations.
 
 ## Developer checks
 
@@ -143,6 +158,10 @@ npm run test:e2e
 
 The end-to-end suite uses Playwright with a production preview on `127.0.0.1:4173`, fresh browser contexts, deterministic provider fixtures for regressions, and separately labeled opt-in live provider/model checks. A Chromium browser installation may be required: `npx playwright install chromium`.
 
+`npm run test:e2e` rebuilds first, then rewrites the four example screenshots in `docs/qa/`. Discard those changes (`git checkout -- docs/qa`) unless you mean to update them.
+
+The GitHub Pages workflow runs `npm ci`, typecheck, unit tests, and the `/vaayana/` build on every push to `main`, then publishes. It does not run on pull requests and does not run the end-to-end suite, so run all four checks locally before merging, including Dependabot pull requests.
+
 Source ownership/layout:
 
 - `src/App.tsx`, `src/components/`, `src/hooks/`, `src/ui/`: responsive interface and input integration.
@@ -153,8 +172,13 @@ Source ownership/layout:
 
 ## Verification limits
 
-TypeScript checks, 281 unit tests across 26 files, and both production builds pass. Final local Chrome checks passed 69 root checks (2 intentional live provider/model skips) and all 47 scoped Pages checks. Both builds passed all 19 new cover-review checks and 17 existing cover/photo checks, including fresh choices for older unmatched jobs, explicit approval, durable skips, stale-choice protection, offline thumbnail cancellation, and real Canvas JPEG/PNG/WebP photo preparation and backup transfer. Desktop and mobile-viewport visual inspection also passed. Earlier baseline checks exercised live metadata and actual local-model inference; those opt-in live checks were not repeated for this release. See `docs/VALIDATION.md` for coverage and limits rather than treating this README as a universal compatibility claim.
+On 2026-12-15, TypeScript checks, **301 unit tests across 28 files**, and the production build passed. The root end-to-end suite has **74 checks**: **72 passed** and **2 intentional opt-in live provider/model checks were skipped**. That includes **22 cover-review checks** (among them Google Books options that only the reader can approve, with the key kept out of backups) and **17 cover/photo checks**, covering fresh choices for older unmatched jobs, explicit approval, durable skips, stale-choice protection, offline thumbnail cancellation, and real Canvas JPEG/PNG/WebP photo preparation and backup transfer. The **47 scoped Pages checks** under `/vaayana/` and the desktop/mobile visual inspection last ran on 2026-11-30, before the Google Books options and **Find cover**, and were not repeated. Earlier baseline checks exercised live metadata and actual local-model inference; those opt-in live checks were not repeated either. No check calls the real Google Books service. See `docs/VALIDATION.md` for coverage and limits rather than treating this README as a universal compatibility claim.
 
 The intended broader matrix is Mac Safari/Chrome, Windows Edge/Chrome/Firefox, iPhone Safari, and midrange Android Chrome. Desktop Chromium and emulated mobile checks do not establish results on actual iPhones, low-memory Android devices, Safari, or Windows hardware. GitHub Pages hosts only static files; no paid backend, app-store packaging, or automatic sync is included.
 
-The current `npm audit` reports **4 low-severity findings**, all in the PWA build-tool chain (`deepmerge`, Rollup's resolver, Workbox build, and the PWA plugin), with **zero moderate, high, or critical findings**. The registry's proposed force-fix is an incompatible old PWA-plugin downgrade, so it was not applied. This is a dated dependency check, not a promise that software is vulnerability-free; recheck advisories as dependencies evolve.
+On 2026-12-15, `npm audit` on `main` reported **7 findings: 3 high and 4 moderate**, none critical. None is in code shipped to the browser:
+
+- **High:** `tar` (only under `onnxruntime-node`, the Node.js half of `@huggingface/transformers`; used at install time, never bundled), `ws` (only under `jsdom` for unit tests), and `minimatch` (Workbox build tooling).
+- **Moderate:** `terser` (minifier), and `glob`, `workbox-build`, and `vite-plugin-pwa` (PWA build tooling).
+
+Open Dependabot pull requests cover `minimatch`, `terser`, and `tar`. This is a dated dependency check, not a promise that software is vulnerability-free; recheck advisories as dependencies evolve.

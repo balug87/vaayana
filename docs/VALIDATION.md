@@ -1,5 +1,17 @@
 # Validation summary
 
+## Current check (2026-12-15)
+
+On 2026-12-15, `main` (after the Google Books cover options and the book dialog's **Find cover**) passed TypeScript checks, **301 unit tests** across **28 files**, and the root production build. The root end-to-end suite ran sequentially in Chrome Headless Shell 158 through Playwright: **74 checks**, **72 passed**, **2 intentional opt-in live provider/model skips**, **0 failures**. That includes **22 cover-review checks** and **17 cover/photo checks**.
+
+The new cover-review check saves an invented Google Books key in Settings and serves fixture responses for both the Google Books search and its picture host. The search carries only the title, author, and key, with the site address as the only referrer. Google options appear next to Open Library ones, change nothing until the reader approves one, and the approved volume ID is in an exported backup while the key is not. Unit checks cover Google response parsing, rejecting invalid keys and volumes, Google options coming after Open Library ones in automatic and manual lookups, no Google request when Open Library already found a cover, and keeping Open Library options when Google fails. No check calls the real Google Books service.
+
+Not repeated in this pass: the **47 scoped Pages checks** under `/vaayana/`, the 1440-pixel/390-pixel visual inspection, the automated accessibility scan, and the opt-in live Open Library and model checks. The results below are from those earlier runs.
+
+The dependency audit on the same day reported **7 findings: 3 high and 4 moderate**, none critical, all in install-time, build, or test tooling (`tar`, `ws`, `minimatch`, `terser`, `glob`, `workbox-build`, `vite-plugin-pwa`). See the README's **Verification limits** for details.
+
+## Cover review release (2026-11-30)
+
 On 2026-11-30, the visual cover-review source passed **281 unit tests** across **26 files**, TypeScript checks, and both root and GitHub Pages production builds. Final local browser gates used Chrome 158 through Playwright, fresh isolated profiles, and immutable production artifacts whose served bundle hashes were checked. Run sequentially, the root suite passed **69 checks**, with **2 intentional opt-in live provider/model skips** and **0 failures**; all **47 scoped Pages checks** passed. These are local preview results, not a claim that the final published HTTPS site has passed.
 
 Both builds passed all **19 new cover-review checks**, including an existing no-candidate job gaining fresh options without re-import/reset, no searches from merely opening the page, approval changing only its selected cover, offline approval with existing consent, durable Skip and explicit reopening, six-book pagination, six-to-twelve option expansion, serial rate-limited manual queries, and bounded hostile provider input. Cross-tab edits, photo uploads, deletion, permission revocation, and cancellation prevented stale choices from being applied. Thumbnail checks covered lazy loading, aborting offline, mounting while already offline without a request, reconnecting with consent, and remaining blocked after preview revocation. No AI model was requested.
