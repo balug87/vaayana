@@ -6,7 +6,7 @@ test.use({ serviceWorkers: 'block' });
 test('new library is genuinely empty and explains local storage', async ({ page, baseURL }) => {
   const external: string[] = [];
   page.on('request', (request) => {
-    if (!request.url().startsWith(baseURL ?? 'http://127.0.0.1:4173')) external.push(request.url());
+    if (new URL(request.url()).origin !== new URL(baseURL!).origin) external.push(request.url());
   });
   await page.goto('/');
   await expect(page.getByText(/no books yet|your (library|shelf).*empty|first book/i).first()).toBeVisible();
