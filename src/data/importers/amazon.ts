@@ -36,7 +36,9 @@ function minutes(header: string, raw: string): number | undefined {
   if (!value || NOT_AVAILABLE.test(value)) return undefined;
   if (/^\d+:\d{1,2}(:\d{1,2})?$/.test(value)) { const parts = value.split(':').map(Number); return parts.length === 3 ? parts[0] * 60 + parts[1] + parts[2] / 60 : parts[0] + parts[1] / 60; }
   const number = Number(value.replace(/,/g, ''));
-  if (!Number.isFinite(number) || number <= 0) return undefined;
+  if (!Number.isFinite(number) || number < 0) return undefined;
+  // A zero-length session (common in total_reading_millis) is a known amount: nothing to add.
+  if (number === 0) return 0;
   const key = headerKey(header);
   if (/milli|ms$/.test(key)) return number / 60_000;
   if (/second|secs?$/.test(key)) return number / 60;
@@ -91,7 +93,9 @@ export class AmazonExport {
       if (durationHeader && startHeader) {
         const day = importDate(cell(table, row, startHeader))?.slice(0, 10);
         const spent = minutes(durationHeader, row[table.index.get(headerKey(durationHeader))!] ?? '');
-        if (!spent && /^\d/.test((row[table.index.get(headerKey(durationHeader))!] ?? '').trim()) && !unitless.has(path)) {
+        // Warn only if minutes() returns undefined and the duration header has no unit (not millis/seconds/minutes)
+        const headerWithoutUnit = spent === undefined && /^\d/.test((row[table.index.get(headerKey(durationHeader))!] ?? '').trim()) && !unitless.has(path) && !/milli|second|minute/i.test(durationHeader);
+        if (headerWithoutUnit) {
           unitless.add(path); this.warnings.push(`${name} has a duration column without a unit, so its reading time was left out.`);
         }
         if (day && spent) {

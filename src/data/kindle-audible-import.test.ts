@@ -159,6 +159,22 @@ describe('one book owned in several formats', () => {
     expect((await book(/Lantern/))[0].formats).toEqual(['audio']);
   });
 
+  it('zero-duration with unit suffix in value does not trigger warning', async () => {
+    const titles = 'ASIN,Product Name\nB0FAKEK201,An Invented Short Read\n';
+    // Value is "0ms" but header is "total_reading_millis" which has a unit
+    const zeroWithUnit = 'ASIN,start_timestamp,total_reading_millis\nB0FAKEK201,2024-03-01T20:00:00Z,0ms\nB0FAKEK201,2024-03-02T20:00:00Z,600000\n';
+    const staged = await previewLibraryImport([
+      { name: 'Kindle/BookRelation.csv', blob: new Blob([titles]) },
+      { name: 'Kindle/Kindle.Devices.ReadingSession.csv', blob: new Blob([zeroWithUnit]) },
+    ]) as LibraryImportPreview;
+    tokens.push(staged.token);
+    // Should NOT warn because the header has a unit (total_reading_millis contains "millis")
+    expect(staged.warnings.some((warning) => warning.includes('without a unit'))).toBe(false);
+    await commitImport(staged.token);
+    // 600000ms = 10 minutes
+    expect((await getSnapshot()).sessions.map((row) => [row.occurredAt.slice(0, 10), row.minutes])).toEqual([['2024-03-02', 10]]);
+  });
+
   it('rejects an archive with nothing it recognises', async () => {
     const { blob } = fixture('epub/small-weather.epub');
     await expect(previewLibraryImport([{ name: 'export.zip', blob }])).rejects.toThrow('has no files Vaayana recognises');
