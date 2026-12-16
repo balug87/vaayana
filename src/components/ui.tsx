@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { X, ArrowUpRight } from 'lucide-react';
-import type { Book, MetadataFields, ReadingStatus } from '../domain/types';
+import type { Book, BookFormat, MetadataFields, ReadingStatus } from '../domain/types';
 import { CoverImage } from './CoverImage';
 import { UploadedCoverImage } from './UploadedCoverImage';
 import { GoogleCoverImage } from './GoogleCoverImage';
@@ -9,6 +9,8 @@ import { GoogleCoverImage } from './GoogleCoverImage';
 export const STATUS_NAMES: Record<ReadingStatus, string> = {
   wishlist: 'Wishlist', 'to-read': 'To read', reading: 'Reading', paused: 'Paused', finished: 'Finished', abandoned: 'Abandoned',
 };
+export const FORMAT_NAMES: Record<BookFormat, string> = { physical: 'Physical', digital: 'Digital', audio: 'Audiobook' };
+export const FORMAT_ORDER: BookFormat[] = ['physical', 'digital', 'audio'];
 export const COLORS = ['#315a48', '#935638', '#415b77', '#87523d', '#70683f', '#755065', '#355e61'];
 export function bookColor(title: string) {
   return COLORS[Array.from(title).reduce((sum, c) => sum + c.charCodeAt(0), 0) % COLORS.length];

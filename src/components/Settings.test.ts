@@ -94,8 +94,8 @@ describe('actual Settings catalog import flow', () => {
     await waitFor(() => expect((view.getByLabelText('Starting shelf for new catalog books') as HTMLSelectElement).value).toBe('wishlist'));
     expect((view.getByRole('checkbox', { name: /^I reviewed the catalog/ }) as HTMLInputElement).checked).toBe(false);
     fireEvent.click(view.getByRole('checkbox', { name: /^I reviewed the catalog/ }));
-    fireEvent.change(view.getByLabelText('Owned formats for new catalog books'), { target: { value: 'both' } });
-    await waitFor(() => expect((view.getByLabelText('Owned formats for new catalog books') as HTMLSelectElement).value).toBe('both'));
+    fireEvent.change(view.getByLabelText('Owned formats for new catalog books'), { target: { value: 'physical+digital' } });
+    await waitFor(() => expect((view.getByLabelText('Owned formats for new catalog books') as HTMLSelectElement).value).toBe('physical+digital'));
     expect((view.getByRole('button', { name: 'Import reviewed catalog' }) as HTMLButtonElement).disabled).toBe(true);
     await confirmCatalog(view);
     const snapshot = await getSnapshot();

@@ -42,6 +42,9 @@ export class LibraryDatabase extends Dexie {
       });
     });
     this.version(3).stores({ coverStates: 'id, &workId', coverJobs: '&workId, status' });
+    // Schema 4 adds the audio holding format and ASIN/Goodreads edition identifiers.
+    // Existing rows are already valid, so the upgrade only records the new version.
+    this.version(4).stores({});
   }
   entity<K extends EntityTable>(name: K): Table<EntityMap[K], string> { return this.table(name); }
 }

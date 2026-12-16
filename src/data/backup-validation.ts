@@ -1,9 +1,11 @@
 import type { BackupDocument, EntityMap, EntityTable } from '../domain/types';
 import { LAYERS } from '../domain/layers';
 import { ENTITY_TABLES } from './db';
-import { assert, METADATA_FIELDS, normalizeIsbn, positive, safeUrl, STATUSES, textValue, validDate } from './validation';
+import { assert, BOOK_FORMATS, EXTERNAL_IDENTIFIER_PATTERNS, METADATA_FIELDS, normalizeIsbn, positive, safeUrl, STATUSES, textValue, validDate } from './validation';
 import { COVER_LIMITS, validateUploadedCover } from './cover-validation';
 
+/** Schema 4 adds the audio holding format and ASIN/Goodreads edition identifiers. */
+export const CURRENT_BACKUP_SCHEMA = 4;
 export const BACKUP_LIMITS = { bytes: 20 * 1024 * 1024, records: 50_000, provenanceRecords: 100_000, stringLength: 20_000, arrayLength: 10_000, depth: 16 } as const;
 const PROVENANCE_TABLES: EntityTable[] = ['tombstones', 'mergeLineage', 'importReceipts'];
 type Validator = (value: unknown) => void;
@@ -71,8 +73,8 @@ const definitions: Record<EntityTable, [Shape, Shape?]> = {
   }) }],
   works: [{ title: str, authors: array(short) }, { preferredEditionId: id, initialStatus: choices('to-read', 'wishlist'), catalogFamilyId: id }],
   editions: [{ workId: id, metadata }, { catalogProvenance: array(catalogProvenance, BACKUP_LIMITS.arrayLength) }],
-  identifiers: [{ entityId: id, entityType: choices('work', 'edition'), scheme: choices('isbn', 'open-library-work', 'open-library-edition'), value: short }],
-  holdings: [{ workId: id, editionId: id, format: choices('physical', 'digital') }, { sourceUrl: url }],
+  identifiers: [{ entityId: id, entityType: choices('work', 'edition'), scheme: choices('isbn', 'open-library-work', 'open-library-edition', 'asin', 'goodreads'), value: short }],
+  holdings: [{ workId: id, editionId: id, format: choices(...BOOK_FORMATS) }, { sourceUrl: url }],
   metadataSnapshots: [{ workId: id, editionId: id, candidate, acceptedAt: date }],
   fieldOverrides: [{ workId: id, editionId: id, field: choices(...METADATA_FIELDS), value: (v) => {
     if (typeof v === 'string') str(v); else if (typeof v === 'number') number(v); else array(short)(v);
@@ -140,6 +142,7 @@ export function validateEntities(entities: BackupDocument['entities']): void {
       }
       if (table === 'identifiers') {
         if (record.scheme === 'isbn') assert(normalizeIsbn(record.value as string) === record.value, 'ISBN aliases must be canonical ISBN-13.');
+        else if (record.scheme === 'asin' || record.scheme === 'goodreads') assert(EXTERNAL_IDENTIFIER_PATTERNS[record.scheme].test(record.value as string), 'Invalid external identifier.');
         else assert(new RegExp(record.scheme === 'open-library-work' ? '^/works/OL\\d+W$' : '^/books/OL\\d+M$').test(record.value as string), 'Invalid provider identifier.');
         assert(record.entityType === (record.scheme === 'open-library-work' ? 'work' : 'edition'), 'Identifier entity type is inconsistent.');
       }
@@ -203,7 +206,7 @@ export function parseImportJson(text: string): unknown {
 }
 export function parseBackup(text: string): BackupDocument {
   const parsed = parseImportJson(text);
-  shape(parsed, { format: choices('vaayana'), formatVersion: choices(1), schemaVersion: choices(1, 2, 3), exportId: id, sourceLibraryId: id, exportedAt: date, entities: (value) => { object(value); } });
+  shape(parsed, { format: choices('vaayana'), formatVersion: choices(1), schemaVersion: choices(1, 2, 3, 4), exportId: id, sourceLibraryId: id, exportedAt: date, entities: (value) => { object(value); } });
   const document = parsed as BackupDocument;
   // Version 1 predates deletion lineage. It remains importable without resetting any database.
   if (document.schemaVersion === 1) {
@@ -217,6 +220,14 @@ export function parseBackup(text: string): BackupDocument {
     assert(document.entities.settings.every((row) => !Object.hasOwn(row.value, 'autoFetchCovers')), 'Automatic cover settings require backup schema version 3.');
     document.entities.coverStates = [];
     document.schemaVersion = 3;
+  }
+  if (document.schemaVersion < 4) {
+    // Older apps could not write these values, so their presence means a corrupted or hand-edited file.
+    const holdings = Array.isArray(document.entities.holdings) ? document.entities.holdings : [];
+    const identifiers = Array.isArray(document.entities.identifiers) ? document.entities.identifiers : [];
+    assert(holdings.every((row) => row?.format !== 'audio'), 'Audiobook holdings require backup schema version 4.');
+    assert(identifiers.every((row) => row?.scheme !== 'asin' && row?.scheme !== 'goodreads'), 'ASIN and Goodreads identifiers require backup schema version 4.');
+    document.schemaVersion = 4;
   }
   validateEntities(document.entities);
   return document;

@@ -60,14 +60,16 @@ const entityDefinitions: Record<string, Schema> = {
   works: row({ title: text(), authors: list(text(500)) }, { preferredEditionId: ref('uuid'), initialStatus: enumeration('to-read', 'wishlist'), catalogFamilyId: ref('uuid') }),
   editions: row({ workId: ref('uuid'), metadata: ref('metadata') }, { catalogProvenance: list(ref('catalogProvenance'), 10_000) }),
   identifiers: {
-    ...row({ entityId: ref('uuid'), entityType: enumeration('work', 'edition'), scheme: enumeration('isbn', 'open-library-work', 'open-library-edition'), value: text(500) }),
+    ...row({ entityId: ref('uuid'), entityType: enumeration('work', 'edition'), scheme: enumeration('isbn', 'open-library-work', 'open-library-edition', 'asin', 'goodreads'), value: text(500) }),
     allOf: [
       { if: { properties: { scheme: { const: 'isbn' } } }, then: { properties: { entityType: { const: 'edition' }, value: { pattern: '^(978|979)[0-9]{10}$' } } } },
       { if: { properties: { scheme: { const: 'open-library-work' } } }, then: { properties: { entityType: { const: 'work' }, value: { pattern: '^/works/OL[0-9]+W$' } } } },
       { if: { properties: { scheme: { const: 'open-library-edition' } } }, then: { properties: { entityType: { const: 'edition' }, value: { pattern: '^/books/OL[0-9]+M$' } } } },
+      { if: { properties: { scheme: { const: 'asin' } } }, then: { properties: { entityType: { const: 'edition' }, value: { pattern: '^[A-Z0-9]{10}$' } } } },
+      { if: { properties: { scheme: { const: 'goodreads' } } }, then: { properties: { entityType: { const: 'edition' }, value: { pattern: '^[1-9][0-9]{0,11}$' } } } },
     ],
   },
-  holdings: row({ workId: ref('uuid'), editionId: ref('uuid'), format: enumeration('physical', 'digital') }, { sourceUrl: ref('httpsUrl') }),
+  holdings: row({ workId: ref('uuid'), editionId: ref('uuid'), format: enumeration('physical', 'digital', 'audio') }, { sourceUrl: ref('httpsUrl') }),
   metadataSnapshots: row({ workId: ref('uuid'), editionId: ref('uuid'), candidate: ref('candidate'), acceptedAt: ref('date') }),
   fieldOverrides: {
     ...row({ workId: ref('uuid'), editionId: ref('uuid'), field: enumeration(...metadataFields), value: { anyOf: [text(), num(), list(text(500))] } }),
@@ -114,21 +116,26 @@ const requiredStores = Object.fromEntries(Object.entries(stores).filter(([name])
 const optionalStores = Object.fromEntries(Object.entries(stores).filter(([name]) => provenance.includes(name) || name === 'coverStates'));
 export const BACKUP_SCHEMA: Schema = {
   $schema: 'http://json-schema.org/draft-07/schema#', $id: 'urn:vaayana:import:backup',
-  title: 'Vaayana canonical backup, format 1 / schema 1, 2 or 3',
+  title: 'Vaayana canonical backup, format 1 / schema 1, 2, 3 or 4',
   description: 'Export this format from Vaayana rather than constructing it manually. This schema defines allowed fields and local shapes. Import additionally enforces 20 MiB UTF-8, 50000 total owned records, 100000 total provenance records, UTF-16 text lengths/depth/hostile-key rules, UUID/ISBN semantics, unique identities, normalized tags, relationships, goal/calendar validity, revision ancestry and safe URL parsing. Canonical backups are never reinterpreted as external catalogs.',
   ...object({
-    format: { const: 'vaayana' }, formatVersion: { const: 1 }, schemaVersion: { enum: [1, 2, 3] },
+    format: { const: 'vaayana' }, formatVersion: { const: 1 }, schemaVersion: { enum: [1, 2, 3, 4] },
     exportId: ref('uuid'), sourceLibraryId: ref('uuid'), exportedAt: ref('date'),
     entities: object(requiredStores, optionalStores),
   }),
   allOf: [
-    { if: { properties: { schemaVersion: { enum: [2, 3] } } }, then: { properties: { entities: { required: provenance } } } },
-    { if: { properties: { schemaVersion: { const: 3 } } },
+    { if: { properties: { schemaVersion: { enum: [2, 3, 4] } } }, then: { properties: { entities: { required: provenance } } } },
+    { if: { properties: { schemaVersion: { enum: [3, 4] } } },
       then: { properties: { entities: { required: ['coverStates'] } } },
       else: { properties: { entities: { properties: {
         coverStates: false, settings: { items: { properties: { value: { properties: { autoFetchCovers: false } } } } },
       } } } },
     },
+    // Audiobook holdings and ASIN/Goodreads identifiers first appear in schema 4.
+    { if: { properties: { schemaVersion: { enum: [1, 2, 3] } } }, then: { properties: { entities: { properties: {
+      holdings: { items: { properties: { format: { enum: ['physical', 'digital'] } } } },
+      identifiers: { items: { properties: { scheme: { enum: ['isbn', 'open-library-work', 'open-library-edition'] } } } },
+    } } } } },
   ],
   definitions: { uuid, date, httpsUrl: url, metadata: object(metadataRequired, metadataOptional), candidate, catalogSource, catalogProvenance, ...entityDefinitions },
 };

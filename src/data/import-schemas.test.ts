@@ -43,7 +43,7 @@ it('publishes structural schemas matching the current validator fields, and vali
   const validateCatalog = ajv.compile(catalogSchema), validateBackup = ajv.compile(backupSchema);
   expect(validateCatalog(catalog), JSON.stringify(validateCatalog.errors)).toBe(true);
   expect(validateBackup(backup), JSON.stringify(validateBackup.errors)).toBe(true);
-  expect(parseBackup(JSON.stringify(backup))).toMatchObject({ format: 'vaayana', formatVersion: 1, schemaVersion: 3 });
+  expect(parseBackup(JSON.stringify(backup))).toMatchObject({ format: 'vaayana', formatVersion: 1, schemaVersion: 4 });
   expect((await previewImport(JSON.stringify(catalog))).format).toBe('book-catalog');
   expect((await previewImport(JSON.stringify(backup))).format).toBe('vaayana-backup');
 });

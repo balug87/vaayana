@@ -228,7 +228,7 @@ test('explicit catalog defaults restage, reset review and survive a pre-import b
   await shelf.selectOption('wishlist');
   await expect(shelf).toHaveValue('wishlist');
   await expect(catalogReview(page)).not.toBeChecked();
-  for (const value of ['physical', 'digital', 'unknown', 'both']) {
+  for (const value of ['physical', 'digital', 'audio', 'digital+audio', 'unknown', 'physical+digital']) {
     await catalogReview(page).check();
     await formats.selectOption(value);
     await expect(formats).toHaveValue(value);
@@ -240,7 +240,7 @@ test('explicit catalog defaults restage, reset review and survive a pre-import b
   await page.getByRole('button', { name: 'Download a pre-import backup (then review again)', exact: true }).click();
   expect(JSON.parse(await downloadText(await pending)).entities.works).toHaveLength(0);
   await expect(shelf).toHaveValue('wishlist');
-  await expect(formats).toHaveValue('both');
+  await expect(formats).toHaveValue('physical+digital');
   await expect(catalogReview(page)).not.toBeChecked();
   await commitCatalog(page);
   const result = (await exportBackup(page)).document.entities;

@@ -104,7 +104,7 @@ describe('cover-only persistence and portable images', () => {
     await saveUploadedCover(id, { jpeg: blob(await exampleCoverJpeg()) }, { expectedCoverRevision: null });
     await setCoverQueuePaused(true);
     const text = await exportBackup(), parsed = parseBackup(text);
-    expect(parsed.schemaVersion).toBe(3);
+    expect(parsed.schemaVersion).toBe(4);
     expect(parsed.entities.coverStates[0].uploaded?.mime).toBe('image/jpeg');
     expect(parsed.entities).not.toHaveProperty('coverJobs');
     expect(text.includes('cover-queue')).toBe(false);
@@ -388,7 +388,7 @@ describe('operational queue claims and cancellation', () => {
     expect(await claim(id)).toBeDefined();
   });
 });
-it('migrates an actual schema2 IndexedDB fixture to 3 without touching catalog or diary records', async () => {
+it('migrates an actual schema2 IndexedDB fixture to the current version without touching catalog or diary records', async () => {
   const name = `cover-migration-${crypto.randomUUID()}`, old = new Dexie(name);
   old.version(2).stores({ ...V1_SCHEMA, tombstones: 'id', mergeLineage: 'id', importReceipts: 'id' });
   await old.open();
@@ -398,7 +398,7 @@ it('migrates an actual schema2 IndexedDB fixture to 3 without touching catalog o
   try {
     await upgraded.open();
     expect((await upgraded.entity('works').get(work.id))?.title).toBe(work.title);
-    expect(upgraded.verno).toBe(3);
+    expect(upgraded.verno).toBe(4);
     expect(await upgraded.entity('coverStates').count()).toBe(0);
     expect(await upgraded.table('coverJobs').count()).toBe(0);
   } finally { upgraded.close(); await upgraded.delete(); }
@@ -409,7 +409,7 @@ it('accepts genuine old schema2 backups, but rejects new cover keys masquerading
   const older = structuredClone(current); older.schemaVersion = 2;
   delete older.entities.coverStates;
   for (const setting of older.entities.settings) delete setting.value.autoFetchCovers;
-  expect(parseBackup(JSON.stringify(older)).schemaVersion).toBe(3);
+  expect(parseBackup(JSON.stringify(older)).schemaVersion).toBe(4);
   const malformed = structuredClone(current); malformed.schemaVersion = 2;
   await expect(previewImport(JSON.stringify(malformed))).rejects.toThrow('schema version 3');
 });

@@ -23,14 +23,14 @@ export async function closeDetail(page: Page) {
   }
 }
 
-export async function addManual(page: Page, title: string, formats: ('Physical' | 'Digital')[] = ['Physical'], pages?: number, author = 'A. Reader') {
+export async function addManual(page: Page, title: string, formats: ('Physical' | 'Digital' | 'Audiobook')[] = ['Physical'], pages?: number, author = 'A. Reader') {
   await page.getByRole('button', { name: 'Add a book', exact: true }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Add a book', exact: true });
   await dialog.getByRole('tab', { name: 'Enter manually', exact: true }).click();
   await dialog.getByLabel('Title', { exact: true }).fill(title);
   await dialog.getByLabel('Author', { exact: true }).fill(author);
   if (pages) await dialog.getByLabel('Page count', { exact: true }).fill(String(pages));
-  for (const format of ['Physical', 'Digital'] as const) await dialog.getByLabel(format, { exact: true }).setChecked(formats.includes(format));
+  for (const format of ['Physical', 'Digital', 'Audiobook'] as const) await dialog.getByLabel(format, { exact: true }).setChecked(formats.includes(format));
   await dialog.getByRole('button', { name: 'Save book', exact: true }).click();
   await expect(dialog).not.toBeVisible();
   const detail = page.getByRole('dialog', { name: title, exact: true });

@@ -70,7 +70,7 @@ deduplicated, or rewritten to match the declared number.
 ### Catalog defaults and uncertainty
 
 The preview lets you choose the initial status (**To read** or **Wishlist**) and
-holdings (**unknown**, physical, digital, or both). The data API defaults to To read
+holdings (**unknown**, physical, digital, audiobook, or physical + digital). The data API defaults to To read
 and unknown holdings. Choices affect **new entries only**. Existing reading status,
 holdings, corrected metadata, notes and personal organization remain unchanged.
 
@@ -120,7 +120,7 @@ A canonical backup has these root fields:
 
 - `format: "vaayana"`
 - `formatVersion: 1`
-- `schemaVersion: 1`, `2` or `3` (current exports use `3`)
+- `schemaVersion: 1`, `2`, `3` or `4` (current exports use `4`)
 - `exportId`, `sourceLibraryId`, `exportedAt`
 - `entities`, containing the supported named stores and typed records
 
@@ -128,6 +128,15 @@ Canonical backups retain their stricter field, version, relationship, HTTPS URL,
 UUID, checksum, revision and tombstone checks. A malformed backup is **not**
 reinterpreted as a catalog to bypass those checks. Unknown versions/fields do not
 silently import. Exported files contain sensitive diary data and are not encrypted.
+
+### Audiobooks and external identifiers in schema 4
+
+Schema 4 adds `"audio"` as a holding format next to `"physical"` and `"digital"`,
+and two edition identifier schemes: `asin` (10 uppercase letters or digits) and
+`goodreads` (a numeric Goodreads book ID). The IndexedDB upgrade does not rewrite
+any stored rows. Schema 1, 2 and 3 backups still import and are upgraded in memory;
+a file that claims an older schema but contains audio holdings or these identifiers
+is rejected rather than reinterpreted.
 
 ### Uploaded and fetched covers in schema 3
 
@@ -190,7 +199,7 @@ Unresolved cover jobs may retain up to 12 bounded provider options on this devic
 They contain cover IDs, canonical provider record keys, titles, authors and factual
 match warnings, not image bytes, arbitrary URLs or invented confidence scores.
 Options, review explanations and skipped decisions remain in nonportable
-`coverJobs`; schema version 3 and the portable stores are unchanged.
+`coverJobs`; the backup schema version and the portable stores are unchanged.
 
 Existing unresolved jobs from earlier app versions remain reviewable without
 reimporting or resetting the library. Those jobs have no retained options, so the

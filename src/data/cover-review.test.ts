@@ -52,12 +52,12 @@ describe('device-local cover review', () => {
     expect(await getCoverReviewEntries()).toEqual([entry]);
     expect((await getSnapshot()).settings.autoFetchCovers).toBe(false);
     const exported = JSON.parse(await exportBackup());
-    expect(exported.schemaVersion).toBe(3);
+    expect(exported.schemaVersion).toBe(4);
     expect(exported.entities.coverJobs).toBeUndefined();
     expect(JSON.stringify(exported).includes('The Invented Review Option')).toBe(false);
     expect(JSON.stringify(exported).includes('responseTruncated')).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
-    expect(db.verno).toBe(3);
+    expect(db.verno).toBe(4);
   });
 
   it.each([

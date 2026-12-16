@@ -1,4 +1,4 @@
-import type { MetadataFields } from '../domain/types';
+import type { BookFormat, MetadataFields } from '../domain/types';
 export function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -43,4 +43,8 @@ export function validateMetadata(fields: Partial<MetadataFields>): void {
   }
 }
 export const METADATA_FIELDS: (keyof MetadataFields)[] = ['title', 'authors', 'subtitle', 'description', 'publisher', 'publishedDate', 'language', 'pageCount', 'coverId', 'subjects'];
+export const BOOK_FORMATS = ['physical', 'digital', 'audio'] as const satisfies readonly BookFormat[];
+export const isBookFormat = (value: unknown): value is BookFormat => BOOK_FORMATS.includes(value as BookFormat);
+/** Edition identifiers added in backup schema 4. Values are checked per scheme. */
+export const EXTERNAL_IDENTIFIER_PATTERNS = { asin: /^[A-Z0-9]{10}$/, goodreads: /^[1-9][0-9]{0,11}$/ } as const;
 export const STATUSES = ['wishlist', 'to-read', 'reading', 'paused', 'finished', 'abandoned'] as const;

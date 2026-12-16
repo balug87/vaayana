@@ -1,7 +1,7 @@
 import type { BackupDocument, BookFormat, CatalogImportOptions, CatalogSource, EntityMap, EntityTable } from '../domain/types';
-import { BACKUP_LIMITS, validateEntities } from './backup-validation';
+import { BACKUP_LIMITS, CURRENT_BACKUP_SCHEMA, validateEntities } from './backup-validation';
 import { ENTITY_TABLES, stamp } from './db';
-import { assert, textValue } from './validation';
+import { assert, BOOK_FORMATS, isBookFormat, textValue } from './validation';
 
 export const CATALOG_LIMITS = { books: 10_000, titleLength: 1_000, authorLength: 500, notesLength: BACKUP_LIMITS.stringLength, sourceImages: BACKUP_LIMITS.arrayLength } as const;
 export const ACCEPTED_IMPORT_FORMATS = 'Supported formats: a Vaayana backup exported by this app, or a book catalog object with a books array (title, author, optional source_images and notes).';
@@ -59,7 +59,7 @@ export async function prepareCatalog(value: unknown, options: CatalogImportOptio
   const status = options.status ?? 'to-read';
   assert(status === 'to-read' || status === 'wishlist', 'Catalog status must be To read or Wishlist; reading history is not inferred.');
   const formats = [...new Set(options.formats ?? [])];
-  assert(formats.length <= 2 && formats.every((format) => format === 'physical' || format === 'digital'), 'Catalog holdings must be physical, digital, both, or unknown.');
+  assert(formats.length <= BOOK_FORMATS.length && formats.every(isBookFormat), 'Catalog holdings must be physical, digital, audiobook, a combination, or unknown.');
   const canonicalRows = input.books.map((row) => ({ title: row.title, author: row.author,
     ...(row.source_images !== undefined ? { source_images: row.source_images } : {}), ...(row.notes !== undefined ? { notes: row.notes } : {}) }));
   const canonical = JSON.stringify({ books: canonicalRows, ...(input.total_unique_titles !== undefined ? { total_unique_titles: input.total_unique_titles } : {}), ...(input.notes !== undefined ? { notes: input.notes } : {}) });
@@ -101,7 +101,7 @@ export async function prepareCatalog(value: unknown, options: CatalogImportOptio
   if (source.declaredCount !== undefined && source.declaredCount !== source.actualCount) warnings.push(`Declared count ${source.declaredCount} differs from ${source.actualCount} actual entries. All ${source.actualCount} entries will be considered; none are truncated.`);
   if (source.unknownAuthorCount) warnings.push(`${source.unknownAuthorCount} entries have unknown authors and will keep them unknown.`);
   if (repeated) warnings.push(`${repeated} repeated exact rows remain separate entries. Nothing is silently deduplicated.`);
-  const document: BackupDocument = { format: 'vaayana', formatVersion: 1, schemaVersion: 3, exportId, sourceLibraryId, exportedAt: new Date().toISOString(), entities };
+  const document: BackupDocument = { format: 'vaayana', formatVersion: 1, schemaVersion: CURRENT_BACKUP_SCHEMA, exportId, sourceLibraryId, exportedAt: new Date().toISOString(), entities };
   validateEntities(entities);
   return { document, entries, source, defaults: { status, formats }, warnings };
 }
