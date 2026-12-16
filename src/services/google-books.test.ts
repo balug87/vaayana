@@ -26,7 +26,8 @@ describe('Google Books cover search', () => {
   it('sends only the title and author, and keeps only valid volumes that have a cover', async () => {
     setGoogleBooksKey(KEY);
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ items: [
-      { id: 'abcDEF123456', volumeInfo: { title: 'Atomised', authors: ['Michel Houellebecq'], publishedDate: '2001', imageLinks: { thumbnail: 'http://x' } } },
+      { id: 'abcDEF123456', volumeInfo: { title: 'Atomised', authors: ['Michel Houellebecq'], publishedDate: '2001', imageLinks: { thumbnail: 'http://x' },
+        industryIdentifiers: [{ type: 'ISBN_10', identifier: '0306406152' }, { type: 'OTHER', identifier: 'X:1' }, { type: 'ISBN_13', identifier: '9781234567890' }] } },
       { id: 'noCover12345', volumeInfo: { title: 'Atomised', authors: ['Michel Houellebecq'] } },
       { id: 'bad id!', volumeInfo: { title: 'Atomised', imageLinks: { thumbnail: 'http://x' } } },
       { id: 'abcDEF123456', volumeInfo: { title: 'Duplicate', imageLinks: { thumbnail: 'http://x' } } },
@@ -34,8 +35,9 @@ describe('Google Books cover search', () => {
     ] })));
     const volumes = await searchGoogleVolumes({ title: 'Atomised', author: 'Michel "M" Houellebecq' }, undefined, fetcher);
     expect(volumes).toEqual([
-      { volumeId: 'abcDEF123456', title: 'Atomised', authors: ['Michel Houellebecq'], publishedDate: '2001' },
-      { volumeId: 'sub123456789', title: 'Atomised: A Novel', authors: [] },
+      // ISBNs as ISBN-13; other identifier types and invalid ISBNs are dropped.
+      { volumeId: 'abcDEF123456', title: 'Atomised', authors: ['Michel Houellebecq'], publishedDate: '2001', isbns: ['9780306406157'] },
+      { volumeId: 'sub123456789', title: 'Atomised: A Novel', authors: [], isbns: [] },
     ]);
     const [url, init] = fetcher.mock.calls[0];
     const params = new URL(String(url)).searchParams;

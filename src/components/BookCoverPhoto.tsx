@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Link2, Search } from 'lucide-react';
 import type { Book, CoverReviewCandidate, CoverReviewEntry } from '../domain/types';
 import { approveCoverCandidate, getCoverReviewEntries, getCoverTargets, revertUploadedCover, saveUploadedCover } from '../data/repository';
 import { normalizeCoverPhoto } from '../services/cover-photo';
 import { CoverReviewError, fetchCoverReviewOptions } from '../services/cover-review';
+import { parseCoverQuery } from '../services/covers';
+import { CoverLinkError, downloadCoverLink, pastedPicture } from '../services/cover-link';
 import { candidateKey } from '../domain/cover-options';
 import { BookCover, ErrorMessage } from './ui';
 
@@ -23,8 +25,12 @@ export function BookCoverPhoto({ book, notify, covers = true }: { book: Book; no
   // Options whose picture does not load are hidden.
   const [missing, setMissing] = useState<Set<string>>(() => new Set());
   const controller = useRef<AbortController | undefined>(undefined);
+  // Optional search text for Find cover (ISBN, ASIN, or title and author), and a pasted picture link.
+  const [query, setQuery] = useState('');
+  const [link, setLink] = useState('');
   // Stop a running search when the dialog closes.
-  useEffect(() => () => controller.current?.abort(), []);
+  const linkController = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => { controller.current?.abort(); linkController.current?.abort(); }, []);
   const uploaded = book.cover?.kind === 'uploaded';
   async function upload(file: File) {
     // Capture BEFORE decoding. A later cover/photo change must never be overwritten by stale work.
@@ -36,6 +42,21 @@ export function BookCoverPhoto({ book, notify, covers = true }: { book: Book; no
       notify('Photo saved.');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'This photo could not be saved. Your current cover has not changed.'); }
     finally { setBusy(false); }
+  }
+  /** Loads the picture at a pasted link, then stores it like an uploaded photo. */
+  async function fromLink() {
+    // Closing the dialog cancels the download, so nothing is saved afterwards.
+    const abort = new AbortController(); linkController.current = abort;
+    setBusy(true); setError('');
+    let file: File;
+    try { file = await downloadCoverLink(link, abort.signal); }
+    catch (reason) {
+      if (abort.signal.aborted) return;
+      setError(reason instanceof CoverLinkError ? reason.message : 'The picture could not be loaded. Your current cover has not changed.'); setBusy(false); return;
+    }
+    if (abort.signal.aborted) return;
+    setBusy(false); setLink('');
+    await upload(file);
   }
   async function remove() {
     const expectedCoverRevision = book.cover?.kind === 'uploaded' ? book.cover.revision : undefined;
@@ -61,12 +82,13 @@ export function BookCoverPhoto({ book, notify, covers = true }: { book: Book; no
       // The lookup only needs the book and its details; the attempt ID comes from the new lookup.
       const start: CoverReviewEntry = { target, attemptId: '', queryFingerprint: target.queryFingerprint, expectedCoverRevision: target.coverRevision,
         candidates: [], decision: 'pending', status: 'running' };
-      const result = await fetchCoverReviewOptions(start, abort.signal);
+      const parsed = parseCoverQuery(query);
+      const result = await fetchCoverReviewOptions(start, abort.signal, parsed);
       if (abort.signal.aborted) return;
       if (!result.applied) throw new CoverReviewError('This book changed during the search. Try again.');
       // Read back the saved options; they also show on the Covers page until one is chosen.
       const entry = (await getCoverReviewEntries({ includeSkipped: true })).find(row => row.target.workId === book.id);
-      if (!entry?.candidates.length) setError('No covers found for this title and author.');
+      if (!entry?.candidates.length) setError(parsed ? 'No covers found for this search. Try an ISBN, an ASIN, or other words.' : 'No covers found for this title and author.');
       else setFound(entry);
     } catch (reason) {
       if (reason instanceof DOMException && reason.name === 'AbortError') return;
@@ -99,6 +121,16 @@ export function BookCoverPhoto({ book, notify, covers = true }: { book: Book; no
       {uploaded && <button className="text-button danger-text" type="button" disabled={busy} onClick={() => void remove()}>Remove custom cover</button>}
     </div>
     <p className="small-print">JPEG, PNG or WebP, up to 10 MiB.</p>
+    <div className="inline-form cover-search-query">
+      <input type="search" aria-label="Find cover by ISBN, ASIN, or title" placeholder="Optional: ISBN, ASIN, or title and author" value={query} disabled={searching}
+        onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void search(); } }} />
+    </div>
+    <form className="inline-form cover-link-form" onSubmit={event => { event.preventDefault(); void fromLink(); }}>
+      <input type="url" inputMode="url" aria-label="Picture link" placeholder="Paste a picture or its link" value={link} disabled={busy}
+        onChange={event => setLink(event.target.value)}
+        onPaste={event => { const file = pastedPicture(event.clipboardData); if (file) { event.preventDefault(); void upload(file); } }} />
+      <button className="secondary-button" disabled={busy || !link.trim()}><Link2 size={15} /> Use picture link</button>
+    </form>
     <ErrorMessage message={error} />
     {found && <div className="cover-search-results" aria-label="Found covers">
       {options.length ? <div className="cover-review-candidates">{options.map(candidate => {

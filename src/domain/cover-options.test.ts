@@ -23,4 +23,12 @@ describe('best guess', () => {
     expect(bestGuess([work(5), work(6)])).toEqual({ key: 'ol:5', reason: 'Title and author match (Open Library work cover). First of 2 similar options' });
     expect(bestGuess([work(5), work(6)], new Set(['ol:5']))?.key).toBe('ol:6');
   });
+  it('ranks an ISBN match first, then an ASIN match, even when the title differs', () => {
+    const isbn = { ...edition(7, 'isbn-match'), authors: [] };
+    const asin = work(8, 'asin-match');
+    const googleIsbn: CoverReviewCandidate = { ...google('invented02'), evidence: 'isbn-match' };
+    expect(bestGuess([edition(3), asin, googleIsbn, isbn])).toEqual({ key: 'ol:7', reason: 'ISBN matches this edition' });
+    expect(bestGuess([edition(3), asin, googleIsbn])).toEqual({ key: 'google:invented02', reason: 'ISBN matches (Google Books)' });
+    expect(bestGuess([edition(3), asin])).toEqual({ key: 'ol:8', reason: 'ASIN matches this book' });
+  });
 });
