@@ -10,8 +10,8 @@ const SCAN_LIMIT_MS = 60_000;
  * "Scan barcode": reads a book's ISBN barcode with the camera and passes the ISBN on.
  * label names the camera view, and the button in compact (icon-only) mode, for example "Scan the barcode of <title>".
  * stopLabel names the compact button while the camera is on. Scanning stops when the button becomes disabled.
- * Shown only where the browser can scan (BarcodeDetector). Elsewhere it renders nothing, and the
- * reader types the ISBN instead. The camera stops as soon as an ISBN is read or the panel closes.
+ * Shown only where the browser can scan: BarcodeDetector, or Vaayana's WebAssembly reader (Safari on iPhone),
+ * which is downloaded on the first tap. Elsewhere it renders nothing, and the reader types the ISBN instead. The camera stops as soon as an ISBN is read or the panel closes.
  */
 export function ScanIsbn({ label, stopLabel = 'Stop scanning', onIsbn, disabled, compact }: {
   label: string; stopLabel?: string; onIsbn(isbn: string): void; disabled?: boolean; compact?: boolean;
@@ -31,13 +31,17 @@ export function ScanIsbn({ label, stopLabel = 'Stop scanning', onIsbn, disabled,
     let stream: MediaStream | undefined, timer: ReturnType<typeof setTimeout> | undefined, stopped = false;
     const stop = () => { stopped = true; if (timer) clearTimeout(timer); clearTimeout(limit); stream?.getTracks().forEach(track => track.stop()); };
     const limit = setTimeout(() => { stop(); setOpen(false); setError('No barcode found. Try again, or type the ISBN.'); }, SCAN_LIMIT_MS);
-    const detector = isbnDetector();
+    // The reader loads while the camera starts. Where it is Vaayana's own reader, this is its first download.
+    const reader = isbnDetector().then(detector => ({ detector }), () => ({ detector: undefined }));
     (async () => {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
         if (stopped) { stop(); return; }
+        const { detector } = await reader;
+        if (stopped) return;
+        if (!detector) { stop(); setOpen(false); setError('The barcode reader could not load. Check the connection, or type the ISBN.'); return; }
         const element = video.current;
-        if (!element || !detector) return;
+        if (!element) return;
         element.srcObject = stream;
         await element.play().catch(() => undefined);
         // Look a few times a second until a valid ISBN shows up.

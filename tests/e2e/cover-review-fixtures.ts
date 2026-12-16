@@ -93,7 +93,8 @@ export async function mockReviewNetwork(
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin === origin) {
-      if (/semantic[.-]worker|\.onnx(?:$|\?)|\.wasm(?:$|\?)/.test(url.pathname)) {
+      // The barcode reader's WASM is allowed: it loads when the reader taps Scan. Any other WASM is the optional model.
+      if (/semantic[.-]worker|\.onnx(?:$|\?)|\.wasm(?:$|\?)/.test(url.pathname) && !/\/zxing_reader-[\w-]+\.wasm$/.test(url.pathname)) {
         unexpected.push('optional-model-asset');
         return route.abort();
       }

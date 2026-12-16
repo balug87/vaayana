@@ -2,7 +2,7 @@ import { parseCoverQuery } from './covers';
 
 /** The parts of the browser BarcodeDetector API Vaayana uses (not in TypeScript's DOM types yet). */
 interface DetectedBarcode { rawValue: string; format: string }
-interface BarcodeDetectorLike { detect(source: CanvasImageSource): Promise<DetectedBarcode[]> }
+export interface BarcodeDetectorLike { detect(source: CanvasImageSource): Promise<DetectedBarcode[]> }
 interface BarcodeDetectorClass {
   new (options?: { formats?: string[] }): BarcodeDetectorLike;
   getSupportedFormats?(): Promise<string[]>;
@@ -10,15 +10,21 @@ interface BarcodeDetectorClass {
 const detectorClass = (): BarcodeDetectorClass | undefined =>
   typeof window === 'undefined' ? undefined : (window as unknown as { BarcodeDetector?: BarcodeDetectorClass }).BarcodeDetector;
 
-/**
- * True when this browser can scan a book barcode with the camera: it has BarcodeDetector with EAN-13
- * (the ISBN barcode) and camera access. Safari on iPhone does not have BarcodeDetector yet, so it says false.
- */
-export async function canScanBarcodes(): Promise<boolean> {
+/** True when the browser's own BarcodeDetector reads EAN-13 (the ISBN barcode). */
+async function nativeReadsEan13(): Promise<boolean> {
   const Detector = detectorClass();
-  if (!Detector || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return false;
+  if (!Detector) return false;
   try { return !Detector.getSupportedFormats || (await Detector.getSupportedFormats()).includes('ean_13'); }
   catch { return false; }
+}
+
+/**
+ * True when this browser can scan a book barcode with the camera: it has camera access, and either
+ * BarcodeDetector or WebAssembly for Vaayana's own reader. Safari on iPhone uses the WebAssembly reader.
+ */
+export async function canScanBarcodes(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return false;
+  return typeof WebAssembly === 'object' || await nativeReadsEan13();
 }
 
 /**
@@ -32,8 +38,12 @@ export function isbnFromBarcode(raw: string): string | undefined {
   return query?.kind === 'isbn' ? query.isbn : undefined;
 }
 
-/** A detector for ISBN barcodes, or undefined when the browser has none. */
-export function isbnDetector(): BarcodeDetectorLike | undefined {
+/**
+ * A reader for ISBN barcodes: the browser's BarcodeDetector where it reads EAN-13, otherwise Vaayana's
+ * WebAssembly reader. That one is downloaded only now, when the reader taps Scan, and is not kept offline.
+ */
+export async function isbnDetector(): Promise<BarcodeDetectorLike> {
   const Detector = detectorClass();
-  return Detector ? new Detector({ formats: ['ean_13'] }) : undefined;
+  if (Detector && await nativeReadsEan13()) return new Detector({ formats: ['ean_13'] });
+  return (await import('./barcode-reader')).createIsbnReader();
 }

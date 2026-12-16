@@ -38,8 +38,18 @@ describe('Scan barcode', () => {
     fireEvent.click(view.getByRole('button', { name: 'Scan barcode' }));
     expect(await view.findByText('The camera could not start. Allow camera access for Vaayana, or type the ISBN.')).toBeTruthy();
   });
-  it('shows nothing where the browser cannot scan', async () => {
+  it('explains when the barcode reader cannot load, and turns the camera off', async () => {
     vi.stubGlobal('BarcodeDetector', undefined);
+    vi.doMock('../services/barcode-reader', () => { throw new Error('offline'); });
+    const view = render(createElement(ScanIsbn, { label: 'Scan the book barcode', onIsbn: vi.fn() }));
+    fireEvent.click(await view.findByRole('button', { name: 'Scan barcode' }));
+    expect(await view.findByText('The barcode reader could not load. Check the connection, or type the ISBN.')).toBeTruthy();
+    expect(stopTrack).toHaveBeenCalled();
+    expect(view.queryByRole('group', { name: 'Scan the book barcode' })).toBeNull();
+    vi.doUnmock('../services/barcode-reader');
+  });
+  it('shows nothing where the browser has no camera', async () => {
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined });
     const view = render(createElement(ScanIsbn, { label: 'Scan the book barcode', onIsbn: vi.fn() }));
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(view.container.innerHTML).toBe('');
