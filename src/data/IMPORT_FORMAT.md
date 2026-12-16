@@ -235,6 +235,12 @@ choose several files at once; nothing is written before you review the preview.
   Reading, a shelf named like `did-not-finish` Abandoned. Other shelves become tags.
   A holding is added only when `Owned Copies` is above zero, using `Binding` for
   the format.
+- **EPUB** (DRM-free, EPUB 2 or 3, several at once): title (the main title when
+  marked), creators whose role is author or unspecified, ISBN identifiers,
+  language, publisher, date, description and subjects from the package file. The
+  embedded cover is converted in the browser to the same small JPEG as an uploaded
+  photo and saved as the book's own cover when it has none. Each file adds a
+  Digital holding. Unreadable files are skipped with a warning.
 
 Matching, in order: a shared ISBN, ASIN or Goodreads ID; otherwise the same full
 title (including any subtitle, but ignoring bracketed series notes, genre-only

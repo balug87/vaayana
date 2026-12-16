@@ -6,6 +6,7 @@ import { ENTITY_TABLES, newId, stamp } from './db';
 import { assert, EXTERNAL_IDENTIFIER_PATTERNS, isBookFormat, normalizeIsbn, STATUSES, validDate, validateMetadata } from './validation';
 import { CURRENT_BACKUP_SCHEMA } from './backup-validation';
 import { stableId } from './stable-id';
+import { COVER_LIMITS } from './cover-validation';
 
 export const LIBRARY_IMPORT_LIMITS = { books: 20_000, files: 50, matchesListed: 200 } as const;
 
@@ -27,7 +28,8 @@ export interface ExternalBook {
   rating?: number;
   notes?: string;
   shelves?: string[];
-  cover?: UploadedCover;
+  /** A ready cover, or a function that prepares it only when this book will actually receive it. */
+  cover?: UploadedCover | (() => Promise<UploadedCover | undefined>);
 }
 export interface ParsedLibraryFile { file: LibraryImportFile; books: ExternalBook[]; warnings: string[]; }
 
@@ -148,7 +150,8 @@ function sanitize(book: ExternalBook): ExternalBook | undefined {
 export async function stageLibraryImport(files: ParsedLibraryFile[], local: Entities, libraryRevision: number): Promise<StagedLibraryImport> {
   assert(files.length > 0 && files.length <= LIBRARY_IMPORT_LIMITS.files, `Choose between 1 and ${LIBRARY_IMPORT_LIMITS.files} files.`);
   const books = files.flatMap((file) => file.books.map(sanitize).filter((book): book is ExternalBook => Boolean(book)));
-  assert(books.length > 0, 'No books were found in the chosen files.');
+  const fileWarnings = files.flatMap((file) => file.warnings);
+  assert(books.length > 0, ['No books were found in the chosen files.', ...fileWarnings.slice(0, 3), ...(fileWarnings.length > 3 ? [`${fileWarnings.length - 3} more files had problems.`] : [])].join(' '));
   assert(books.length <= LIBRARY_IMPORT_LIMITS.books, `An import can include at most ${LIBRARY_IMPORT_LIMITS.books.toLocaleString()} books.`);
   const fingerprint = JSON.stringify(books);
   const sourceLibraryId = await stableId('library-source-v1', [...new Set(files.map((file) => file.file.source))].sort().join(','));
@@ -226,6 +229,8 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
   const tagsByName = new Map<string, ID>();
   for (const tag of local.tags) if (!tag.archived) for (const name of [tag.normalizedName, ...tag.aliases]) tagsByName.set(fold(name).trim(), tag.id);
   const redirects = new Map(local.tagRedirects.map((row) => [row.fromTagId, row.toTagId]));
+  // Embedded covers share the portable photo budget with photos you uploaded.
+  let photoBytes = local.coverStates.reduce((total, row) => total + (row.uploaded?.byteLength ?? 0), 0), coversOverBudget = 0, coverFailures = 0;
 
   const identifiersOf = (book: ExternalBook): [IdentifierScheme, string][] => [
     ...(book.isbns ?? []).map((value) => ['isbn', value] as [IdentifierScheme, string]),
@@ -305,7 +310,15 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
     }
     if (book.rating && !state.hasRating) { add('personalRatings', { ...stamp({ workId: state.workId, value: book.rating }), id: await stableId('library-rating-v1', state.workId) }); state.hasRating = true; }
     if (book.notes && !state.hasNotes) { add('notes', { ...stamp({ workId: state.workId, text: book.notes }), id: await stableId('library-note-v1', state.workId) }); state.hasNotes = true; }
-    if (book.cover && !state.hasCover) { add('coverStates', stamp({ workId: state.workId, uploaded: book.cover })); state.hasCover = true; }
+    if (book.cover && !state.hasCover) {
+      // Covers are prepared only for books without one, and not at all once the photo budget is spent.
+      let cover: UploadedCover | undefined;
+      if (COVER_LIMITS.totalPhotoBytes - photoBytes < 1_024) coversOverBudget++;
+      else if (typeof book.cover === 'function') { try { cover = await book.cover(); } catch { coverFailures++; } }
+      else cover = book.cover;
+      if (cover && photoBytes + cover.byteLength > COVER_LIMITS.totalPhotoBytes) coversOverBudget++;
+      else if (cover) { add('coverStates', stamp({ workId: state.workId, uploaded: cover })); state.hasCover = true; photoBytes += cover.byteLength; }
+    }
     for (const shelf of book.shelves ?? []) {
       const tagId = await tagFor(shelf, !conflictId);
       if (!tagId || state.tagIds.has(tagId)) continue;
@@ -390,6 +403,8 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
   }
   for (const outcome of outcomes) if (outcome === 'added' || outcome === 'updated' || outcome === 'unchanged') preview.counts[outcome]++;
   if (keptRemoved) preview.warnings.push(`${keptRemoved} ${keptRemoved === 1 ? 'record you removed' : 'records you removed'} after an earlier import (such as a format, rating or note) will stay removed.`);
+  if (coverFailures) preview.warnings.push(`${coverFailures} embedded ${coverFailures === 1 ? 'cover' : 'covers'} could not be read and ${coverFailures === 1 ? 'was' : 'were'} left out.`);
+  if (coversOverBudget) preview.warnings.push(`${coversOverBudget} embedded ${coversOverBudget === 1 ? 'cover was' : 'covers were'} left out because stored cover photos would pass the 8 MiB limit.`);
   const merged = outcomes.filter((outcome) => outcome === 'merged-new').length;
   if (merged) preview.warnings.push(`${merged} ${merged === 1 ? 'entry describes' : 'entries describe'} a book that appears more than once in these files and will be combined into one book.`);
   return { preview, puts, document };
