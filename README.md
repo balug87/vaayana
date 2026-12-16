@@ -117,9 +117,9 @@ The Pages workflow builds with `VAAYANA_BASE_PATH=/vaayana/`. Ordinary `npm star
 
 The app works without AI. In Settings, enable online lookup, read the model notice, check explicit download consent, and choose **Download optional model**. Once real initialization and inference succeed, **Discover → Use semantic matching** reranks retrieved candidates locally.
 
-- Pinned runtime: `@huggingface/transformers@3.8.1`, CPU WebAssembly in a dedicated worker.
+- Pinned runtime: `@huggingface/transformers@4.3.2` with ONNX Runtime Web `1.31.0-dev.20260914-8d85527a0`, CPU WebAssembly in a dedicated worker.
 - Model: `Xenova/all-MiniLM-L6-v2`, revision `751bff37182d3f1213fa05d7196b954e230abad9`, q8, 384 dimensions, 256-wordpiece input limit.
-- Approximately **46 MB plus worker assets** before compression/caching: about 23 MB weights, 0.71 MB tokenizer/config, and 21.64 MB local WASM/glue. This is not a peak-memory guarantee.
+- Approximately **51 MB plus worker assets** before compression/caching: about 23 MB weights, 0.71 MB tokenizer/config, and 26.91 MB local WASM/glue. This is not a peak-memory guarantee.
 - Optional worker/WASM assets are excluded from baseline shell precaching and are not fetched before consent. Modes are **Rule-based**, **Downloading**, **Semantic ready**, and **Basic fallback**, never a simulated inference success.
 - No chatbot or review generation. It cannot find books outside its supplied candidate corpus. Mobile capability, performance, recommendation quality, and Malayalam/multilingual semantic quality are not guaranteed.
 - Removal clears app-owned model caches and vectors, not browser-wide HTTP caches or third-party logs.

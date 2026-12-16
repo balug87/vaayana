@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { addManual, closeDetail, enableOnline, navigate } from '../helpers';
+import { addManual, closeDetail, enableOnline, expectPinnedModelRequests, navigate, watchModelRequests } from '../helpers';
 import { storageFootprint } from '../measurements';
 import { artifact, expectRootSentinels, label, prepareRootSentinels, readScope, rootTarget, scopedUrl, target } from './helpers';
 
@@ -120,6 +120,7 @@ test('Pages real model/runtime stay scoped and work offline; removal preserves r
   test.setTimeout(180000);
   const sentinels = await prepareRootSentinels(page);
   const observed = watch(page);
+  const modelRequests = watchModelRequests(context);
   await page.goto(scopedUrl());
   const detail = await addManual(page, 'Scoped Model Diary', ['Physical'], undefined, 'Public QA');
   await detail.getByRole('tab', { name: 'Notes', exact: true }).click();
@@ -135,6 +136,7 @@ test('Pages real model/runtime stay scoped and work offline; removal preserves r
   await expect(page.getByText('Semantic ready', { exact: true })).toBeVisible({ timeout: 120000 });
   const firstInitializationMs = Date.now() - firstStart;
   const onlineInference = await actualVectors(page);
+  expectPinnedModelRequests(modelRequests);
   expect(onlineInference.workerPath.startsWith(new URL(target!).pathname)).toBe(true);
   const wasmResponse = observed.assetResponses.find(response => response.path.endsWith('.wasm'));
   const moduleResponse = observed.assetResponses.find(response => response.path.endsWith('.mjs'));
@@ -170,6 +172,7 @@ test('Pages real model/runtime stay scoped and work offline; removal preserves r
   expect(observed.requests.every(path => path.startsWith(new URL(target!).pathname))).toBe(true);
   expect(observed.failures).toEqual([]);
   expect(observed.errors).toEqual([]);
+  expectPinnedModelRequests(modelRequests);
   await artifact('model', { target, actualModelMocked: false, firstInitializationMs, offlineInitializationMs, onlineInference, offlineInference, readyStorage, removedStorage, rootSentinelsPreserved: true, diaryPreserved: true, ...observed, wireTransferEstablished: false });
 });
 

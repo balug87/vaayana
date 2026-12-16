@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { closeDetail, enableOnline, navigate, addManual } from './helpers';
+import { closeDetail, enableOnline, navigate, addManual, expectPinnedModelRequests, watchModelRequests } from './helpers';
 import { deepenFixture, expandFixture } from './fixtures';
 import { observeTransfer, storageFootprint } from './measurements';
 import { writeFile } from 'node:fs/promises';
@@ -78,6 +78,7 @@ test('LIVE consented MiniLM initialization, real local rerank, cached re-enable 
   });
   await page.route('https://covers.openlibrary.org/**', route => route.abort());
   const transfers = await observeTransfer(page);
+  const modelRequests = watchModelRequests(context);
   const bodies: { host: string; artifact: string; bytes: number; fromServiceWorker: boolean; responseBodyBytes?: number; responseHeaderBytes?: number }[] = [];
   const bodyReads: Promise<void>[] = [];
   context.on('response', response => {
@@ -117,6 +118,7 @@ test('LIVE consented MiniLM initialization, real local rerank, cached re-enable 
     report.firstInitializationWallMs = Date.now() - started;
     const initialized = await storageFootprint(page);
     report.afterInitialization = initialized;
+    expectPinnedModelRequests(modelRequests);
     expect(Object.keys(initialized.cacheEntries).filter(name => name.startsWith('vaayana-semantic-')).length).toBeGreaterThanOrEqual(2);
     await Promise.allSettled(bodyReads);
     report.firstInitializationCompletedBodyBytes = bodies.reduce((sum, entry) => sum + entry.bytes, 0);
@@ -165,7 +167,8 @@ test('LIVE consented MiniLM initialization, real local rerank, cached re-enable 
     await expect(page.getByRole('heading', { name: 'Decisions in Practice', exact: true })).toBeVisible();
     const rerankStarted = Date.now();
     await page.getByRole('button', { name: 'Use semantic matching', exact: true }).click();
-    await expect(page.getByText('LOCAL SEMANTIC MATCH', { exact: true })).toBeVisible({ timeout: 20000 });
+    // The redesign (25ffdb7) dropped the "Local semantic match" label; the reranked reason is the visible sign now.
+    await expect(page.getByText(/Reranked by on-device semantic similarity/)).toBeVisible({ timeout: 20000 });
     report.realRerankWallMs = Date.now() - rerankStarted;
     await page.screenshot({ path: 'docs/qa/live-semantic.png', fullPage: true });
     await page.reload();
@@ -213,6 +216,7 @@ test('LIVE consented MiniLM initialization, real local rerank, cached re-enable 
     await page.getByRole('button', { name: 'Open Local Model Smoke Diary', exact: true }).click();
     await page.getByRole('tab', { name: 'Notes', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Notes', exact: true })).toHaveValue('A public synthetic note retained after optional model removal.');
+    expectPinnedModelRequests(modelRequests);
   } finally {
     await Promise.allSettled(bodyReads);
     report.completedResponseBodyBytes = bodies.reduce((sum, entry) => sum + entry.bytes, 0);

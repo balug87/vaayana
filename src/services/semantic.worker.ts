@@ -1,7 +1,8 @@
 import { pipeline, env } from '@huggingface/transformers';
 import type { FeatureExtractionPipeline } from '@huggingface/transformers';
-import ortWasmUrl from '../../node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.wasm?url';
-import ortModuleUrl from '../../node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.mjs?url';
+// Transformers.js 4 loads ONNX Runtime's WebGPU bundle, which pairs with the asyncify WASM build (CPU-only here).
+import ortWasmUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm?url';
+import ortModuleUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs?url';
 import { SEMANTIC_CACHE, SEMANTIC_MODEL } from './semantic-info';
 import type { WorkerReply, WorkerRequest } from './semantic-info';
 
@@ -15,17 +16,23 @@ async function initialize(id: number): Promise<void> {
   if (env.version !== SEMANTIC_MODEL.runtimeVersion || !SEMANTIC_MODEL.licenseGatePassed) throw new Error('The pinned model/runtime license gate does not match this build.');
   env.allowLocalModels = false;
   env.allowRemoteModels = true;
+  // Transformers.js 4 makes some metadata requests without the revision, which then default to "main".
+  // Writing the commit into the template pins every model request, so offline loads match the cache.
+  env.remotePathTemplate = `{model}/resolve/${SEMANTIC_MODEL.revision}/`;
   env.useBrowserCache = false;
   env.useFSCache = false;
-  if (typeof caches !== 'undefined') {
+  // The WASM cache would turn the runtime module into a blob: URL, which the app's script policy blocks.
+  env.useWasmCache = false;
+  const cache = typeof caches !== 'undefined' ? await caches.open(SEMANTIC_CACHE) : undefined;
+  if (cache) {
     env.useCustomCache = true;
-    env.customCache = await caches.open(SEMANTIC_CACHE);
+    env.customCache = cache;
   }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    if (!env.useCustomCache) throw new Error('The model has not been cached for offline use.');
+    if (!cache) throw new Error('The model has not been cached for offline use.');
     const base = `https://huggingface.co/${SEMANTIC_MODEL.id}/resolve/${SEMANTIC_MODEL.revision}/`;
     for (const file of ['config.json', 'tokenizer.json', 'tokenizer_config.json', 'onnx/model_quantized.onnx']) {
-      if (!(await env.customCache.match(base + file))?.ok) throw new Error('The complete model has not been cached for offline use.');
+      if (!(await cache.match(base + file))?.ok) throw new Error('The complete model has not been cached for offline use.');
     }
   }
   const wasm = env.backends.onnx.wasm;
@@ -41,7 +48,8 @@ async function initialize(id: number): Promise<void> {
       if (info.status === 'progress' && info.file && info.loaded !== undefined && info.total !== undefined) post({ id, type: 'progress', progress: { file: info.file, loaded: info.loaded, total: info.total } });
     },
   });
-  extractor.tokenizer.model_max_length = SEMANTIC_MODEL.maxTokens;
+  // model_max_length is a read-only getter in Transformers.js 4; an own property overrides it for this tokenizer.
+  Object.defineProperty(extractor.tokenizer, 'model_max_length', { value: SEMANTIC_MODEL.maxTokens });
   const result = await extractor(['Local semantic matching initialization.'], { pooling: 'mean', normalize: true });
   const vectors = result.tolist() as number[][];
   if (vectors[0]?.length !== SEMANTIC_MODEL.dimensions || vectors[0].some(value => !Number.isFinite(value))) {
