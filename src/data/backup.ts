@@ -4,8 +4,11 @@ import { BACKUP_LIMITS, parseBackup, parseImportJson } from './backup-validation
 import { assert } from './validation';
 import { ACCEPTED_IMPORT_FORMATS, prepareCatalog, type PreparedCatalog } from './catalog';
 import { serializePortableBackup } from './portable-backup';
+import { stageLibraryImport } from './library-import';
+import { readLibraryFiles, type LibraryInputFile } from './importers';
 export { BACKUP_LIMITS } from './backup-validation';
 export { CATALOG_LIMITS, ACCEPTED_IMPORT_FORMATS } from './catalog';
+export { ACCEPTED_LIBRARY_FILES, LIBRARY_FILE_ACCEPT, LIBRARY_FILE_LIMIT_BYTES, type LibraryInputFile } from './importers';
 
 type Row = EntityMap[EntityTable];
 type Put = { table: EntityTable; row: Row; conflictId?: string; restoreAncestors?: string[]; pairDecision?: { workId: string; tagId: string } };
@@ -267,6 +270,31 @@ async function stageCatalog(catalog: PreparedCatalog): Promise<Staged> {
     return result;
   });
 }
+/** Checks the additive result fits the portable backup limits before anything is shown as importable. */
+function assertProposedFits(libraryId: string, local: BackupDocument['entities'], puts: Put[], document: BackupDocument, label: string) {
+  const proposed = Object.fromEntries(ENTITY_TABLES.map((table) => [table, new Map<string, Row>(local[table].map((row) => [row.id, row]))])) as Record<EntityTable, Map<string, Row>>;
+  for (const operation of puts) if (!operation.conflictId) proposed[operation.table].set(operation.row.id, operation.row);
+  const receipt = stamp({ exportId: document.exportId, sourceLibraryId: document.sourceLibraryId });
+  proposed.importReceipts.set(receipt.id, receipt);
+  const entities = Object.fromEntries(ENTITY_TABLES.map((table) => [table, [...proposed[table].values()]])) as BackupDocument['entities'];
+  serializePortableBackup(libraryId, entities, label);
+}
+function remember(staged: Staged): ImportPreview {
+  for (const [token, value] of previews) if (value.expiresAt < Date.now()) previews.delete(token);
+  assert(previews.size < 4, 'Finish or cancel another import preview first (maximum four).');
+  previews.set(staged.preview.token, staged);
+  return structuredClone(staged.preview);
+}
+/** Goodreads and other reading-library exports. Nothing is written until commitImport. */
+export async function previewLibraryImport(files: LibraryInputFile[]): Promise<ImportPreview> {
+  const parsed = await readLibraryFiles(files);
+  // One consistent read. Staging hashes IDs asynchronously, which would end an IndexedDB transaction,
+  // so it runs on the snapshot; commitImport rejects the preview if the library changed meanwhile.
+  const { meta, local } = await db.transaction('r', db.tables, async () => ({ meta: await db.meta.get('library'), local: await readEntities() }));
+  const { preview, puts, document } = await stageLibraryImport(parsed, local, meta?.revision ?? 0);
+  if (!preview.alreadyImported) assertProposedFits(meta?.libraryId ?? newId(), local, puts, document, 'The imported library');
+  return remember({ document, preview, puts, deletions: [], mappings: new Map(), expiresAt: Date.now() + 30 * 60_000 });
+}
 export async function previewImport(text: string, options: CatalogImportOptions = {}): Promise<ImportPreview> {
   const parsed = parseImportJson(text);
   assert(parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed), ACCEPTED_IMPORT_FORMATS);
@@ -275,10 +303,7 @@ export async function previewImport(text: string, options: CatalogImportOptions 
   if (root.format === 'vaayana') staged = await stage(parseBackup(text));
   else if (!Object.hasOwn(root, 'format') && !Object.hasOwn(root, 'entities') && Object.hasOwn(root, 'books')) staged = await stageCatalog(await prepareCatalog(parsed, options));
   else throw new Error(ACCEPTED_IMPORT_FORMATS);
-  for (const [token, value] of previews) if (value.expiresAt < Date.now()) previews.delete(token);
-  assert(previews.size < 4, 'Finish or cancel another import preview first (maximum four).');
-  previews.set(staged.preview.token, staged);
-  return structuredClone(staged.preview);
+  return remember(staged);
 }
 export function cancelImport(token: string): void { previews.delete(token); }
 export class StaleImportPreviewError extends Error {
@@ -368,7 +393,7 @@ export async function commitImport(token: string, decisions: ImportDecisions = {
     combined.importReceipts = [...combined.importReceipts, receipt];
     // Both formats share export's exact serializer/parser, including receipts,
     // mappings, tombstones and the next successful-export bookkeeping overhead.
-    serializePortableBackup(meta.libraryId, combined, staged.preview.format === 'book-catalog' ? 'The merged catalog' : 'The merged library');
+    serializePortableBackup(meta.libraryId, combined, staged.preview.format === 'book-catalog' ? 'The merged catalog' : staged.preview.format === 'library-import' ? 'The imported library' : 'The merged library');
     for (const operation of staged.deletions) if (accepted(operation.conflictId)) await db.entity(operation.table).delete(operation.id);
     // A imported deletion never leaves an operational lease referencing a vanished work.
     for (const job of await db.table<import('../domain/types').CoverJob, string>('coverJobs').toArray()) {
@@ -387,6 +412,13 @@ export async function commitImport(token: string, decisions: ImportDecisions = {
     if (staged.preview.format === 'book-catalog') {
       changed.added = staged.puts.filter((operation) => operation.table === 'works' && !initialWorks.has(operation.row.id) && accepted(operation.conflictId)).length;
       changed.updated = staged.puts.filter((operation) => operation.table === 'editions' && initialEditions.has(operation.row.id) && accepted(operation.conflictId)).length;
+      changed.deleted = 0;
+    }
+    if (staged.preview.format === 'library-import') {
+      // Counted in books, not records: one imported book can add a holding, a history and a rating.
+      changed.added = staged.puts.filter((operation) => operation.table === 'works' && !initialWorks.has(operation.row.id) && accepted(operation.conflictId)).length;
+      changed.updated = new Set(staged.puts.filter((operation) => !operation.conflictId && operation.table !== 'works' && operation.table !== 'tags' && initialWorks.has(String(own(operation.row).workId)))
+        .map((operation) => String(own(operation.row).workId))).size;
       changed.deleted = 0;
     }
     return changed;

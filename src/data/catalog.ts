@@ -2,6 +2,7 @@ import type { BackupDocument, BookFormat, CatalogImportOptions, CatalogSource, E
 import { BACKUP_LIMITS, CURRENT_BACKUP_SCHEMA, validateEntities } from './backup-validation';
 import { ENTITY_TABLES, stamp } from './db';
 import { assert, BOOK_FORMATS, isBookFormat, textValue } from './validation';
+import { stableId } from './stable-id';
 
 export const CATALOG_LIMITS = { books: 10_000, titleLength: 1_000, authorLength: 500, notesLength: BACKUP_LIMITS.stringLength, sourceImages: BACKUP_LIMITS.arrayLength } as const;
 export const ACCEPTED_IMPORT_FORMATS = 'Supported formats: a Vaayana backup exported by this app, or a book catalog object with a books array (title, author, optional source_images and notes).';
@@ -46,13 +47,6 @@ export function parseCatalog(value: unknown): CatalogDocument {
     }
   });
   return root as unknown as CatalogDocument;
-}
-async function stableId(namespace: string, value: string): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${namespace}:${value}`)));
-  // UUIDv8 identifies application-defined, content-derived identity. It is not an ISBN/work match.
-  hash[6] = (hash[6] & 0x0f) | 0x80; hash[8] = (hash[8] & 0x3f) | 0x80;
-  const hex = [...hash.slice(0, 16)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 export async function prepareCatalog(value: unknown, options: CatalogImportOptions = {}): Promise<PreparedCatalog> {
   const input = parseCatalog(value);

@@ -712,3 +712,8 @@ details[open] > summary { margin-bottom: 8px; }
 /* Google Books key setting, inside the Book covers card. */
 .google-books-setting { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .google-books-setting .inline-actions span { font-size: 13px; }
+.import-files,
+.import-matches ul { margin: 0; padding-left: 18px; color: var(--muted); }
+.import-matches summary { cursor: pointer; }
+.import-matches small { color: var(--muted); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
