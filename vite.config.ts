@@ -32,7 +32,8 @@ export default defineConfig({
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}', 'import-formats/*.json'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
-        globIgnores: ['**/*onnx*', '**/*transformers*', '**/*semantic.worker*', '**/*.wasm', '**/*.mjs'],
+        // The barcode reader (barcode-reader chunk and its WASM) loads only when the reader taps Scan, so it is not precached either.
+        globIgnores: ['**/*onnx*', '**/*transformers*', '**/*semantic.worker*', '**/*barcode-reader*', '**/*.wasm', '**/*.mjs'],
       },
       manifest: {
         name: 'Vaayana · A life in books',

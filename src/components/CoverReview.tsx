@@ -8,6 +8,7 @@ import { canReviewCovers, hasCoverReviewConsent, parseCoverQuery, type CoverQuer
 import { setNetworkPreferences, subscribeNetworkPreferences } from '../services/network';
 import { BookCover, EmptyState, ErrorMessage, ExternalLink } from './ui';
 import { bestGuess, candidateKey } from '../domain/cover-options';
+import { ScanIsbn } from './ScanIsbn';
 
 const evidence: Record<CoverReviewCandidate['evidence'], string> = {
   'isbn-match': 'Found by ISBN. Check that the artwork matches your copy.',
@@ -300,6 +301,8 @@ export default function CoverReview({ reviews, settings, notify, onSelectBook }:
             <form className="inline-form cover-review-search" onSubmit={event => { event.preventDefault(); const query = parseCoverQuery(queries[workId] ?? ''); if (query) void find([entry], query); }}>
               <input type="search" aria-label={`Cover search for ${entry.target.title}`} placeholder="ISBN, ASIN, or title and author" value={queries[workId] ?? ''} onChange={event => setQueries(previous => ({ ...previous, [workId]: event.target.value }))} />
               <button className="secondary-button" aria-label={`Search covers for ${entry.target.title}`} disabled={busy || !permitted || !online || !parseCoverQuery(queries[workId] ?? '')}>Search</button>
+              <ScanIsbn compact label={`Scan the barcode of ${entry.target.title}`} stopLabel={`Stop scanning the barcode of ${entry.target.title}`} disabled={busy || !permitted || !online}
+                onIsbn={isbn => { setQueries(previous => ({ ...previous, [workId]: isbn })); void find([entry], { kind: 'isbn', isbn }); }} />
             </form>
             {finding ? <p role="status">Finding cover options. Your current cover is unchanged…</p> : !entry.candidates.length ? <p className="cover-review-no-options">No saved cover options. Choose Find options to search again, or upload a photo.</p> : !usable.length ? <p className="cover-review-no-options">The listed covers for this book have no pictures. Upload a photo instead.</p> : <>
               <div className="cover-review-candidates">{cards.map((candidate, index) => {

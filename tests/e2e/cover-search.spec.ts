@@ -108,9 +108,105 @@ test('a picture link from Amazon is stored like an uploaded photo; other sites a
   } finally { network.releaseAll(); }
 });
 
+/** A fake camera and barcode reader that sees one ISBN, for browsers in tests that have neither. */
+function fakeScanner(page: Page, code: string) {
+  return page.addInitScript(value => {
+    Object.defineProperty(window, 'BarcodeDetector', { configurable: true, value: class {
+      static async getSupportedFormats() { return ['ean_13']; }
+      async detect() { return [{ rawValue: value, format: 'ean_13' }]; }
+    } });
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => {
+      const canvas = document.createElement('canvas'); canvas.width = 64; canvas.height = 48;
+      canvas.getContext('2d')!.fillRect(0, 0, 64, 48);
+      return canvas.captureStream(5);
+    } } });
+  }, code);
+}
+
+test('scanning a barcode fills in the ISBN and searches covers', async ({ page, context, baseURL }) => {
+  await fakeScanner(page, isbn);
+  const { network } = await prepare(page, context, baseURL!);
+  try {
+    // Each book's scan button names its book, so a screen reader's button list tells them apart.
+    await region(page).getByRole('button', { name: `Scan the barcode of ${title}`, exact: true }).click();
+    await expect(region(page)).toContainText(`Results for ISBN ${isbn}.`);
+    await expect(region(page).getByRole('searchbox', { name: `Cover search for ${title}` })).toHaveValue(isbn);
+    await expect(region(page).getByRole('article', { name: `Cover option 1 for ${title}` })).toContainText('ISBN matches this edition');
+    await expect(region(page).getByRole('group', { name: `Scan the barcode of ${title}` })).toHaveCount(0);
+    expectReviewPrivacy(network);
+  } finally { network.releaseAll(); }
+});
+
+/**
+ * Safari on iPhone: no BarcodeDetector, and a camera that shows a printed EAN-13 barcode of the code.
+ * The barcode is drawn from the standard EAN-13 patterns, so Vaayana's own WebAssembly reader has to decode real bars.
+ */
+function fakeCameraWithoutDetector(page: Page, code: string) {
+  return page.addInitScript(value => {
+    delete (window as { BarcodeDetector?: unknown }).BarcodeDetector;
+    const L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
+    const G = ['0100111', '0110011', '0011011', '0100001', '0011101', '0111001', '0000101', '0010001', '0001001', '0010111'];
+    const parity = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'];
+    const digits = [...value].map(Number);
+    const left = digits.slice(1, 7).map((digit, index) => (parity[digits[0]][index] === 'L' ? L : G)[digit]).join('');
+    const right = digits.slice(7).map(digit => [...L[digit]].map(bit => bit === '1' ? '0' : '1').join('')).join('');
+    const bars = `101${left}01010${right}101`;
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => {
+      const canvas = document.createElement('canvas'); canvas.width = 640; canvas.height = 360;
+      const context = canvas.getContext('2d')!;
+      const draw = () => {
+        context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = '#000';
+        [...bars].forEach((bit, index) => { if (bit === '1') context.fillRect(60 + index * 5, 60, 5, 240); });
+      };
+      draw(); setInterval(draw, 100);
+      return canvas.captureStream(10);
+    } } });
+  }, code);
+}
+
+test('without BarcodeDetector (Safari on iPhone), the WebAssembly reader loads on Scan from this site and reads the ISBN', async ({ page, context, baseURL }) => {
+  await fakeCameraWithoutDetector(page, isbn);
+  const reader: string[] = [], problems: string[] = [];
+  page.on('request', request => { if (/barcode-reader|zxing|jsdelivr|unpkg/.test(request.url())) reader.push(request.url()); });
+  page.on('console', message => { if (message.type() === 'error' && /Content Security Policy|Refused to|wasm/i.test(message.text())) problems.push(message.text()); });
+  const { network } = await prepare(page, context, baseURL!);
+  try {
+    const scan = region(page).getByRole('button', { name: `Scan the barcode of ${title}`, exact: true });
+    await expect(scan).toBeVisible();
+    expect(reader, 'The reader must not load before Scan is tapped').toEqual([]);
+    await scan.click();
+    await expect(region(page)).toContainText(`Results for ISBN ${isbn}.`, { timeout: 20_000 });
+    await expect(region(page).getByRole('searchbox', { name: `Cover search for ${title}` })).toHaveValue(isbn);
+    // Only the reader's own chunk and WASM, both from this site under its base path. Nothing from a CDN.
+    const assets = `${new URL(baseURL!).origin}${new URL(baseURL!).pathname}assets/`;
+    expect(reader.length).toBeGreaterThanOrEqual(2);
+    expect(reader.filter(url => !url.startsWith(assets))).toEqual([]);
+    expect(reader.some(url => /barcode-reader-[\w-]+\.js$/.test(url))).toBe(true);
+    expect(reader.some(url => /zxing_reader-[\w-]+\.wasm$/.test(url))).toBe(true);
+    expect(problems).toEqual([]);
+    expectReviewPrivacy(network);
+  } finally { network.releaseAll(); }
+});
+
+test('without a camera there is no scan button, and typing the ISBN still works', async ({ page, context, baseURL }) => {
+  await page.addInitScript(() => { Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined }); });
+  const { network } = await prepare(page, context, baseURL!);
+  try {
+    const search = region(page).getByRole('searchbox', { name: `Cover search for ${title}` });
+    await expect(search).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Scan/ })).toHaveCount(0);
+    await search.fill(isbn);
+    await search.press('Enter');
+    await expect(region(page)).toContainText(`Results for ISBN ${isbn}.`);
+    expectReviewPrivacy(network);
+  } finally { network.releaseAll(); }
+});
+
 test.describe('on an iPhone-sized touch screen', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   test('the search field and picture link fit and work', async ({ page, context, baseURL }) => {
+    await fakeScanner(page, isbn);
     const { network } = await prepare(page, context, baseURL!);
     try {
       const search = region(page).getByRole('searchbox', { name: `Cover search for ${title}` });

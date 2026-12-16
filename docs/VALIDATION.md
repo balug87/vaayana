@@ -1,5 +1,11 @@
 # Validation summary
 
+## Cover search, review keys and iPhone barcode reader (2026-12-16)
+
+On 2026-12-16, the cover stack (keyboard review and bulk approve, ISBN/ASIN search and picture links, barcode scan with the iPhone reader) on top of `main` with the library imports passed TypeScript checks, **382 unit tests** across **36 files**, and the root and `/vaayana/` production builds. Run sequentially in Chromium through Playwright, the root suite passed **91 checks** with **2 opt-in live skips** and **0 failures**, and the same 91 checks passed against the `/vaayana/` build. The Pages deployment checks passed **3**, with the opt-in live provider lookup skipped.
+
+The barcode check removes BarcodeDetector, as on Safari on iPhone, and shows a fake camera a drawn EAN-13 barcode of an invented ISBN. Vaayana's WebAssembly reader was not requested before **Scan barcode** was tapped, then loaded only from the build's own `assets/` path (no CDN request), decoded the ISBN, and searched covers with no CSP errors. Neither the reader chunk nor its WASM is in the service-worker precache. This is Chromium standing in for Safari; a real iPhone camera was not tested.
+
 ## Current check (2026-12-15)
 
 On 2026-12-15, `main` (after the Google Books cover options and the book dialog's **Find cover**) passed TypeScript checks, **301 unit tests** across **28 files**, and the root production build. The root end-to-end suite ran sequentially in Chrome Headless Shell 158 through Playwright: **74 checks**, **72 passed**, **2 intentional opt-in live provider/model skips**, **0 failures**. That includes **22 cover-review checks** and **17 cover/photo checks**.
