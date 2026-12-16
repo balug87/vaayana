@@ -16,7 +16,7 @@ import { normalizeCoverPhoto } from '../services/cover-photo';
 const prepareCover = async (image: Blob) => (await normalizeCoverPhoto(new File([image], 'cover'))).blob;
 
 /** The visible button text is also the input's accessible name (WCAG 2.5.3, Label in Name). */
-const LIBRARY_IMPORT_LABEL = 'Import from Goodreads or EPUB';
+const LIBRARY_IMPORT_LABEL = 'Import from Goodreads, Kindle, Audible or EPUB';
 type InstallPrompt = Event & { prompt(): Promise<void>; userChoice: Promise<{ outcome: string }> };
 export default function Settings({ snapshot, offline, notify, onSelectBook, onReviewCovers }: { snapshot: LibrarySnapshot; offline: ReturnType<typeof useOffline>; notify: (text: string) => void; onSelectBook?: (id: string) => void; onReviewCovers?: () => void }) {
   const [error, setError] = useState('');

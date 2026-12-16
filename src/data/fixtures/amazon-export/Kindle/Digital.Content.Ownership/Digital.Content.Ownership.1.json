@@ -1,0 +1,45 @@
+[
+ {
+  "resource": {
+   "ASIN": "B0FAKEK001",
+   "Product Name": "The Lantern Cartographer: A Novel (Tidewater Chronicles Book 1)",
+   "ResourceType": "KindleEBook"
+  },
+  "rights": [
+   {
+    "rightType": "Grant",
+    "origin": {
+     "originType": "Purchase"
+    }
+   }
+  ]
+ },
+ {
+  "resource": {
+   "ASIN": "B0FAKEK002",
+   "Product Name": "Salt and Static"
+  },
+  "rights": [
+   {
+    "rightType": "Grant",
+    "origin": {
+     "originType": "KindleUnlimited"
+    }
+   }
+  ]
+ },
+ {
+  "resource": {
+   "ASIN": "B0FAKEK004",
+   "Product Name": "A Sampled Invented Book"
+  },
+  "rights": [
+   {
+    "rightType": "Grant",
+    "origin": {
+     "originType": "Sample"
+    }
+   }
+  ]
+ }
+]

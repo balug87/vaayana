@@ -30,6 +30,8 @@ export interface ExternalBook {
   shelves?: string[];
   /** A ready cover, or a function that prepares it only when this book will actually receive it. */
   cover?: UploadedCover | (() => Promise<UploadedCover | undefined>);
+  /** Only adds to a book that already has one of these identifiers, such as reading time for a known ASIN. */
+  attachOnly?: boolean;
 }
 export interface ParsedLibraryFile { file: LibraryImportFile; books: ExternalBook[]; warnings: string[]; }
 
@@ -40,7 +42,7 @@ export interface StagedLibraryImport { preview: LibraryImportPreview; puts: Stag
 const fold = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').normalize('NFKC').toLocaleLowerCase();
 const words = (value: string) => value.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 /** Subtitles that only describe the genre, as stores add them ("Title: A Novel"), say nothing about which book it is. */
-const GENERIC_SUBTITLE = /^(a |an )?(novel|novella|memoir|thriller|mystery|romance|story|stories|short stories|novel in stories|true story|fantasy|biography|history)( of suspense)?$/;
+const GENERIC_SUBTITLE = /^(a |an )?(novel|novella|memoir|thriller|mystery|romance|story|stories|short stories|novel in stories|true story|fantasy|biography|history)( of suspense)?$|^(a|an) ([\p{L}\p{N}]+ ){1,4}(novel|novella|mystery|thriller|romance)$/u;
 function titleParts(title: string): { full: string; main: string } {
   const bare = fold(title).replace(/\s*[([{][^)\]}]*[)\]}]/g, ' ');
   const [head, ...rest] = bare.split(/\s[-–—]\s|:/);
@@ -106,12 +108,12 @@ interface WorkState {
   latestCycle?: ReadingCycle; latestCycleSessions: number; finishedDays: Set<string>;
   /** The latest cycle was written only by earlier imports, so a newer export may move it forward. */
   latestCycleImported: boolean;
-  importCycleId?: ID; hasRating: boolean; hasNotes: boolean; hasCover: boolean; tagIds: Set<ID>;
+  importCycleId?: ID; importEvent?: EntityMap['statusEvents']; hasRating: boolean; hasNotes: boolean; hasCover: boolean; tagIds: Set<ID>;
 }
-type Outcome = 'added' | 'updated' | 'unchanged' | 'merged-new' | 'conflict';
+type Outcome = 'added' | 'updated' | 'unchanged' | 'merged-new' | 'conflict' | 'unmatched';
 
 function sanitize(book: ExternalBook): ExternalBook | undefined {
-  const title = book.title.normalize('NFC').trim().slice(0, 1_000);
+  const title = book.title.normalize('NFC').trim().slice(0, 1_000) || (book.attachOnly ? book.key : '');
   if (!title) return undefined;
   const authors = [...new Set(book.authors.map((author) => author.trim().slice(0, 500)).filter(Boolean))].slice(0, 50);
   const metadata: Partial<MetadataFields> = {};
@@ -149,7 +151,9 @@ function sanitize(book: ExternalBook): ExternalBook | undefined {
  */
 export async function stageLibraryImport(files: ParsedLibraryFile[], local: Entities, libraryRevision: number): Promise<StagedLibraryImport> {
   assert(files.length > 0 && files.length <= LIBRARY_IMPORT_LIMITS.files, `Choose between 1 and ${LIBRARY_IMPORT_LIMITS.files} files.`);
-  const books = files.flatMap((file) => file.books.map(sanitize).filter((book): book is ExternalBook => Boolean(book)));
+  // Rows with authors go first, so a later row without authors (a Kindle file) can match the book they create.
+  const books = files.flatMap((file) => file.books.map(sanitize).filter((book): book is ExternalBook => Boolean(book)))
+    .map((book, index) => ({ book, index })).sort((a, b) => Number(!a.book.authors.length) - Number(!b.book.authors.length) || a.index - b.index).map(({ book }) => book);
   const fileWarnings = files.flatMap((file) => file.warnings);
   assert(books.length > 0, ['No books were found in the chosen files.', ...fileWarnings.slice(0, 3), ...(fileWarnings.length > 3 ? [`${fileWarnings.length - 3} more files had problems.`] : [])].join(' '));
   assert(books.length <= LIBRARY_IMPORT_LIMITS.books, `An import can include at most ${LIBRARY_IMPORT_LIMITS.books.toLocaleString()} books.`);
@@ -157,7 +161,7 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
   const sourceLibraryId = await stableId('library-source-v1', [...new Set(files.map((file) => file.file.source))].sort().join(','));
   const exportId = await stableId('library-export-v1', fingerprint);
   const preview: LibraryImportPreview = {
-    format: 'library-import', token: newId(), sourceLibraryId, exportId, files: files.map((file) => file.file), total: books.length,
+    format: 'library-import', token: newId(), sourceLibraryId, exportId, files: files.map((file) => file.file), total: books.filter((book) => !book.attachOnly).length,
     counts: { added: 0, updated: 0, unchanged: 0, deleted: 0 }, conflicts: [], matches: [], matchesTruncated: false,
     alreadyImported: local.importReceipts.some((receipt) => receipt.exportId === exportId && receipt.sourceLibraryId === sourceLibraryId),
     libraryRevision, warnings: files.flatMap((file) => file.warnings),
@@ -193,6 +197,7 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
   };
   // Anything you deleted after an earlier import stays deleted: stable IDs make it recognisable.
   const removed = new Set(local.tombstones.map((row) => row.entityId));
+  const localSessionIds = new Set(local.sessions.map((row) => row.id));
   let keptRemoved = 0;
   const newest = (cycles: ReadingCycle[]) => [...cycles].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   for (const work of local.works) {
@@ -287,9 +292,10 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
       if (!state.importCycleId && advance) {
         const cycle = stamp({ ...latest, status: reading.status, ...(reading.finishedAt ? { finishedAt: reading.finishedAt } : {}) }, latest) as ReadingCycle;
         add('readingCycles', cycle);
-        add('statusEvents', { ...stamp({ workId: state.workId, cycleId: cycle.id, status: reading.status, occurredAt: reading.finishedAt ?? reading.startedAt ?? cycle.startedAt }),
-          id: await stableId('library-status-v1', `${cycle.id}:${reading.status}`) });
-        state.importCycleId = cycle.id; state.latestCycle = cycle;
+        const event = { ...stamp({ workId: state.workId, cycleId: cycle.id, status: reading.status, occurredAt: reading.finishedAt ?? reading.startedAt ?? cycle.startedAt }),
+          id: await stableId('library-status-v1', `${cycle.id}:${reading.status}`) };
+        add('statusEvents', event);
+        state.importCycleId = cycle.id; state.latestCycle = cycle; state.importEvent = event;
         if (reading.finishedAt) state.finishedDays.add(reading.finishedAt.slice(0, 10));
       } else if (!state.importCycleId && (fresh || anotherFinish)) {
         const startedAt = reading.startedAt ?? reading.finishedAt ?? book.sessions?.[0]?.occurredAt ?? latest?.startedAt ?? new Date().toISOString();
@@ -297,16 +303,34 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
         const cycle: ReadingCycle = fresh && latest ? stamp({ ...latest, ...fields, editionId: latest.editionId }, latest) as ReadingCycle
           : { ...stamp(fields), id: await stableId('library-cycle-v1', `${state.workId}:${book.key}`) } as ReadingCycle;
         add('readingCycles', cycle);
-        add('statusEvents', { ...stamp({ workId: state.workId, cycleId: cycle.id, status: reading.status, occurredAt: reading.finishedAt ?? startedAt }),
-          id: await stableId('library-status-v1', `${cycle.id}:${reading.status}`) });
-        state.importCycleId = cycle.id; state.latestCycle = cycle;
+        const event = { ...stamp({ workId: state.workId, cycleId: cycle.id, status: reading.status, occurredAt: reading.finishedAt ?? startedAt }),
+          id: await stableId('library-status-v1', `${cycle.id}:${reading.status}`) };
+        add('statusEvents', event);
+        state.importCycleId = cycle.id; state.latestCycle = cycle; state.importEvent = event;
         if (reading.finishedAt) state.finishedDays.add(reading.finishedAt.slice(0, 10));
+      } else if (!conflictId && state.importCycleId && state.latestCycle && state.importEvent) {
+        // Only automatic entries combine facts: a decision must never change rows staged without it.
+        // Another source for the same book in this import, such as Kindle after Audible: combine what each knows.
+        const cycle = state.latestCycle, event = state.importEvent;
+        // Finished wins; explicit Reading beats Paused or Abandoned, which are guesses or older states.
+        const rank: ReadingStatus[] = ['abandoned', 'paused', 'reading', 'finished'];
+        if (rank.indexOf(reading.status) > rank.indexOf(cycle.status)) {
+          cycle.status = reading.status; event.status = reading.status;
+          if (reading.status !== 'finished') delete cycle.finishedAt;
+        }
+        if (cycle.status === 'finished' && reading.finishedAt && !cycle.finishedAt) { cycle.finishedAt = reading.finishedAt; state.finishedDays.add(reading.finishedAt.slice(0, 10)); }
+        if (reading.startedAt && reading.startedAt < cycle.startedAt) cycle.startedAt = reading.startedAt;
+        event.occurredAt = cycle.finishedAt ?? cycle.startedAt;
       }
     }
     if (state.importCycleId && book.sessions?.length) {
       const cycle = state.latestCycle!;
-      for (const [index, session] of book.sessions.entries()) add('sessions', { ...stamp({ workId: state.workId, editionId: cycle.editionId, cycleId: cycle.id,
-        occurredAt: session.occurredAt, pages: 0, minutes: session.minutes }), id: await stableId('library-session-v1', `${cycle.id}:${book.key}:${session.occurredAt}:${index}`) });
+      for (const [index, session] of book.sessions.entries()) {
+        const id = await stableId('library-session-v1', `${cycle.id}:${book.key}:${session.occurredAt}:${index}`);
+        // A later export repeats earlier days; days already imported are left as they are.
+        if (localSessionIds.has(id)) continue;
+        add('sessions', { ...stamp({ workId: state.workId, editionId: cycle.editionId, cycleId: cycle.id, occurredAt: session.occurredAt, pages: 0, minutes: session.minutes }), id });
+      }
     }
     if (book.rating && !state.hasRating) { add('personalRatings', { ...stamp({ workId: state.workId, value: book.rating }), id: await stableId('library-rating-v1', state.workId) }); state.hasRating = true; }
     if (book.notes && !state.hasNotes) { add('notes', { ...stamp({ workId: state.workId, text: book.notes }), id: await stableId('library-note-v1', state.workId) }); state.hasNotes = true; }
@@ -346,11 +370,18 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
 
   const deferred: { book: ExternalBook; candidates: WorkState[]; possible?: WorkState }[] = [];
   const outcomes: Outcome[] = [];
+  /** Outcome positions per existing work, so two files touching one book count it once. */
+  const touched = new Map<ID, number[]>();
   for (const book of books) {
     let match: { state: WorkState; editionId?: ID; rule: LibraryMatchRule } | undefined;
     for (const [scheme, value] of identifiersOf(book)) {
       const found = byIdentifier.get(`${scheme}:${value}`);
       if (found && states.has(found.workId)) { match = { state: states.get(found.workId)!, editionId: found.editionId, rule: scheme as LibraryMatchRule }; break; }
+    }
+    if (book.attachOnly) {
+      if (match) { const changed = await merge(match.state, book, match.editionId); outcomes.push(match.state.isNew ? 'merged-new' : changed ? 'updated' : 'unchanged'); touched.set(match.state.workId, [...(touched.get(match.state.workId) ?? []), outcomes.length - 1]); }
+      else outcomes.push('unmatched');
+      continue;
     }
     const candidates = byTitle.get(titleKey(book.title)) ?? [];
     if (!match) {
@@ -364,15 +395,21 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
       const changed = await merge(match.state, book, match.editionId);
       listMatch(book, match.state, match.rule);
       outcomes.push(match.state.isNew ? 'merged-new' : changed ? 'updated' : 'unchanged');
+      touched.set(match.state.workId, [...(touched.get(match.state.workId) ?? []), outcomes.length - 1]);
       continue;
     }
     const keys = authorKeys(book.authors);
+    // A file without authors (Kindle) never merges on its own: a single book with the same title,
+    // or the same main title when only one side has a subtitle, is offered as a decision.
+    const incomingParts = titleParts(book.title);
+    const oneSubtitle = (state: WorkState) => incomingParts.full === incomingParts.main || state.titleKey === state.mainKey;
+    const sameMain = byMainTitle.get(incomingParts.main) ?? [];
+    const authorless = !keys.size ? (candidates.length === 1 ? candidates[0] : !candidates.length && sameMain.length === 1 && oneSubtitle(sameMain[0]) ? sameMain[0] : undefined) : undefined;
+    if (authorless?.authorKeys.size) { deferred.push({ book, candidates: [], possible: authorless }); outcomes.push('conflict'); continue; }
     if (candidates.length && (!keys.size || candidates.some((state) => !state.authorKeys.size))) { deferred.push({ book, candidates }); outcomes.push('conflict'); continue; }
     // Same main title and author, but only one side has a subtitle ("Notebooks" and "Notebooks: 1935-1942"):
     // it may be the same book or another volume, so the reader decides.
-    const incomingParts = titleParts(book.title);
-    const possible = keys.size ? (byMainTitle.get(incomingParts.main) ?? []).find((state) => overlaps(state.authorKeys, keys) &&
-      (incomingParts.full === incomingParts.main || state.titleKey === state.mainKey)) : undefined;
+    const possible = keys.size ? sameMain.find((state) => overlaps(state.authorKeys, keys) && oneSubtitle(state)) : undefined;
     if (possible) { deferred.push({ book, candidates: [], possible }); outcomes.push('conflict'); continue; }
     const deletedRevisions = tombstones.get(workId);
     if (deletedRevisions) { deferred.push({ book, candidates: [] }); outcomes.push('conflict'); continue; }
@@ -385,7 +422,9 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
       const conflictId = `merge:${await stableId('library-decision-v1', book.key)}`;
       if (preview.conflicts.some((conflict) => conflict.id === conflictId)) continue;
       preview.conflicts.push({ id: conflictId, table: 'works', entityId: possible.workId, kind: 'identity', defaultDecision: 'keep-local', entryTitle: book.title,
-        mergeInto: possible.title, description: `"${book.title}" has the same author and main title as "${possible.title}", but only one of them has a subtitle, so it may be another volume. Skip it, or add it to "${possible.title}".` });
+        mergeInto: possible.title, description: book.authors.length
+          ? `"${book.title}" has the same author and main title as "${possible.title}", but only one of them has a subtitle, so it may be another volume. Skip it, or add it to "${possible.title}".`
+          : `"${book.title}" has the same title as "${possible.title}", but this file names no author, so it may be a different book. Skip it, or add it to "${possible.title}".` });
       await merge(possible, book, undefined, conflictId);
       continue;
     }
@@ -401,10 +440,18 @@ export async function stageLibraryImport(files: ParsedLibraryFile[], local: Enti
     preview.conflicts.push(conflict);
     await create(book, conflictId, deletedRevisions);
   }
+  for (const positions of touched.values()) {
+    const updated = positions.filter((position) => outcomes[position] === 'updated');
+    // Counted in books: one updated book is one update, and its other entries are not "already up to date".
+    for (const position of positions) if (outcomes[position] === 'unchanged' && updated.length) outcomes[position] = 'merged-new';
+    for (const position of updated.slice(1)) outcomes[position] = 'merged-new';
+  }
   for (const outcome of outcomes) if (outcome === 'added' || outcome === 'updated' || outcome === 'unchanged') preview.counts[outcome]++;
   if (keptRemoved) preview.warnings.push(`${keptRemoved} ${keptRemoved === 1 ? 'record you removed' : 'records you removed'} after an earlier import (such as a format, rating or note) will stay removed.`);
   if (coverFailures) preview.warnings.push(`${coverFailures} embedded ${coverFailures === 1 ? 'cover' : 'covers'} could not be read and ${coverFailures === 1 ? 'was' : 'were'} left out.`);
   if (coversOverBudget) preview.warnings.push(`${coversOverBudget} embedded ${coversOverBudget === 1 ? 'cover was' : 'covers were'} left out because stored cover photos would pass the 8 MiB limit.`);
+  const unmatched = outcomes.filter((outcome) => outcome === 'unmatched').length;
+  if (unmatched) preview.warnings.push(`Reading time for ${unmatched} ${unmatched === 1 ? 'item' : 'items'} was left out because no title for ${unmatched === 1 ? 'its ASIN' : 'their ASINs'} is in these files or your library. Include the export file that lists titles.`);
   const merged = outcomes.filter((outcome) => outcome === 'merged-new').length;
   if (merged) preview.warnings.push(`${merged} ${merged === 1 ? 'entry describes' : 'entries describe'} a book that appears more than once in these files and will be combined into one book.`);
   return { preview, puts, document };

@@ -241,11 +241,29 @@ choose several files at once; nothing is written before you review the preview.
   embedded cover is converted in the browser to the same small JPEG as an uploaded
   photo and saved as the book's own cover when it has none. Each file adds a
   Digital holding. Unreadable files are skipped with a warning.
+- **Amazon "Request your data"** (the ZIP, nested ZIPs inside it, or the loose
+  files). Only Kindle and Audible datasets are read; order history,
+  `Digital Items.csv` and other purchase records are ignored because they list
+  every product, not just books. Within those datasets, any CSV with an `ASIN` and a `Product Name` or `Title` lists books
+  (for example `BookRelation.csv`); a CSV with an `ASIN`, a start time
+  (`start_timestamp`, `start_time`, `Start Date`) and a duration
+  (`total_reading_millis`, `total_reading_milliseconds`, any header naming
+  milliseconds, seconds or minutes) adds reading time per day; a column named for
+  finishing or completing marks the book Finished; `Digital.Content.Ownership`
+  JSON separates purchases from Kindle Unlimited or library loans (no holding)
+  and samples (left out). Files under an `Audible` folder are audiobooks.
+- **Libation** "Export library" CSV or JSON, and **audible-cli**
+  `audible library export` TSV, CSV or JSON: ASIN, title, authors, subtitle,
+  publisher, language, release date, finished state, percent complete (audible-cli)
+  and personal rating and tags (Libation). Podcasts are left out, and Audible Plus
+  titles (`Is Audible Plus?`) get no owned holding, like Kindle Unlimited loans.
 
 Matching, in order: a shared ISBN, ASIN or Goodreads ID; otherwise the same full
 title (including any subtitle, but ignoring bracketed series notes, genre-only
 subtitles such as ": A Novel", leading articles, accents and punctuation) with at
-least one shared author surname. Different volumes such as "Notebooks: 1935-1942"
+least one shared author surname. A file with no authors (Kindle) never merges on
+its own: when exactly one book has that title, the preview offers to add it there
+and skips it unless you choose to. Different volumes such as "Notebooks: 1935-1942"
 and "Notebooks: 1942-1951" stay separate. When only one side has a subtitle
 ("Notebooks" and "Notebooks: 1935-1942") the preview asks, and skips the entry
 unless you choose to add it to the existing book. A match adds the new format,
