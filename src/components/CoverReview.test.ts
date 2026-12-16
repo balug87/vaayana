@@ -122,3 +122,102 @@ describe('actual visual review controls and local repository', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 });
+const exact = (coverId: number, edition = false): CoverReviewCandidate => ({ coverId, source: 'open-library', providerKey: edition ? `/books/OL${coverId}M` : `/works/OL${coverId}W`,
+  title: 'Invented Provider Match', authors: ['Example Writer'], evidence: 'exact-title-author' });
+// Keys go to whatever has focus, like a real keyboard.
+const key = (value: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key: value });
+const coverOf = async (title: string) => (await repository.getSnapshot()).books.find(book => book.title === title)?.cover;
+describe('keyboard review', () => {
+  it('marks the best guess with its reason, moves between books, picks with number keys, approves with A and skips with S', async () => {
+    await seed('Invented Alpha', [candidate(21), exact(22), exact(23, true)]);
+    await seed('Invented Beta', [candidate(31), candidate(32)]);
+    await seed('Invented Gamma', [exact(41)]);
+    const view = render(createElement(Harness));
+    const alpha = await view.findByRole('region', { name: 'Cover review for Invented Alpha' });
+    expect(view.getByLabelText('Keyboard shortcuts').textContent).toContain('approve');
+    // The edition record wins; nothing is applied by showing it.
+    const guess = within(alpha).getByRole('article', { name: 'Cover option 3 for Invented Alpha' });
+    expect(within(guess).getByText('Best guess')).toBeTruthy();
+    expect(within(guess).getByText(/Edition record, title and author match/)).toBeTruthy();
+    expect(await coverOf('Invented Alpha')).toMatchObject({ kind: 'none' });
+    // Keys work once a book has focus (Tab or click); J moves to the next book and gives it keyboard focus; K goes back.
+    alpha.focus();
+    key('j');
+    const beta = view.getByRole('region', { name: 'Cover review for Invented Beta' });
+    await waitFor(() => expect(document.activeElement).toBe(beta));
+    expect(beta.getAttribute('aria-current')).toBe('true');
+    // Beta has no best guess: A explains instead of approving; 2 picks option 2, then A approves it.
+    key('a');
+    await waitFor(() => expect(view.getByLabelText('Cover review status').textContent).toContain('Press 1 to 2'));
+    key('2'); key('a');
+    await waitFor(async () => expect(await coverOf('Invented Beta')).toMatchObject({ kind: 'provider', coverId: 32 }));
+    // The next book takes its place and keeps focus, so the reader can carry on.
+    const gamma = () => view.getByRole('region', { name: 'Cover review for Invented Gamma' });
+    await waitFor(() => expect(document.activeElement).toBe(gamma()));
+    key('k');
+    await waitFor(() => expect(document.activeElement).toBe(view.getByRole('region', { name: 'Cover review for Invented Alpha' })));
+    key('a');
+    await waitFor(async () => expect(await coverOf('Invented Alpha')).toMatchObject({ kind: 'provider', coverId: 23 }));
+    // Gamma moves up and keeps focus. Once the approval has finished, U undoes it (and only it).
+    await waitFor(() => expect(document.activeElement).toBe(gamma()));
+    await waitFor(() => expect((view.getByRole('button', { name: 'Undo approval' }) as HTMLButtonElement).disabled).toBe(false));
+    key('u');
+    await waitFor(async () => expect(await coverOf('Invented Alpha')).toMatchObject({ kind: 'none' }));
+    expect(await coverOf('Invented Beta')).toMatchObject({ kind: 'provider', coverId: 32 });
+    expect(await view.findByRole('region', { name: 'Cover review for Invented Alpha' })).toBeTruthy();
+    // S skips the focused book.
+    gamma().focus();
+    key('s');
+    await waitFor(() => expect(view.queryByRole('region', { name: 'Cover review for Invented Gamma' })).toBeNull());
+    expect(await coverOf('Invented Gamma')).toMatchObject({ kind: 'none' });
+    expect(findCoverOptions).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
+  });
+  it('ignores review keys outside the list of books, while typing, or with a modifier held', async () => {
+    await seed('Invented Typing Book', [exact(61)]);
+    const view = render(createElement(Harness));
+    const group = await view.findByRole('region', { name: 'Cover review for Invented Typing Book' });
+    // Outside the list: a field, a button elsewhere (such as in a dialog), and the page itself.
+    const input = document.createElement('input'); document.body.append(input);
+    const outside = document.createElement('button'); document.body.append(outside);
+    for (const target of [input, outside, document.body]) for (const value of ['a', 's', '1', 'u', 'ArrowDown']) {
+      expect(fireEvent.keyDown(target, { key: value })).toBe(true); // Not handled, so arrows still scroll.
+    }
+    fireEvent.keyDown(group, { key: 'a', metaKey: true });
+    outside.remove();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(await coverOf('Invented Typing Book')).toMatchObject({ kind: 'none' });
+    input.remove();
+  });
+});
+describe('bulk approve best guesses', () => {
+  it('lists the page best guesses, approves only after confirming, and undoes the whole batch', async () => {
+    await seed('Invented Bulk One', [candidate(71), exact(72)]);
+    await seed('Invented Bulk Two', [exact(81, true)]);
+    await seed('Invented Bulk Three', [candidate(91)]);
+    const view = render(createElement(Harness));
+    const button = await view.findByRole('button', { name: 'Approve best guesses on this page (2)' });
+    fireEvent.click(button);
+    const confirm = view.getByRole('group', { name: 'Confirm approving best guesses' });
+    expect(within(confirm).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+      'Invented Bulk One: Title and author match (Open Library work cover)', 'Invented Bulk Two: Edition record, title and author match']);
+    await waitFor(() => expect(document.activeElement).toBe(within(confirm).getByRole('button', { name: 'Approve 2 covers' })));
+    // Cancel (and Escape) change nothing.
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+    expect(view.queryByRole('group', { name: 'Confirm approving best guesses' })).toBeNull();
+    fireEvent.click(button); key('Escape');
+    expect(view.queryByRole('group', { name: 'Confirm approving best guesses' })).toBeNull();
+    expect((await repository.getSnapshot()).books.every(book => book.cover?.kind === 'none')).toBe(true);
+    fireEvent.click(button);
+    fireEvent.click(within(view.getByRole('group', { name: 'Confirm approving best guesses' })).getByRole('button', { name: 'Approve 2 covers' }));
+    await waitFor(() => expect(view.getByLabelText('Cover review status').textContent).toContain('Approved 2 covers.'));
+    expect(await coverOf('Invented Bulk One')).toMatchObject({ kind: 'provider', coverId: 72 });
+    expect(await coverOf('Invented Bulk Two')).toMatchObject({ kind: 'provider', coverId: 81 });
+    expect(await coverOf('Invented Bulk Three')).toMatchObject({ kind: 'none' });
+    fireEvent.click(view.getByRole('button', { name: 'Undo 2 approvals' }));
+    await waitFor(() => expect(view.getByLabelText('Cover review status').textContent).toContain('2 books are back in review'));
+    expect((await repository.getSnapshot()).books.every(book => book.cover?.kind === 'none')).toBe(true);
+    expect(await view.findByRole('region', { name: 'Cover review for Invented Bulk One' })).toBeTruthy();
+    expect(view.queryByRole('button', { name: /^Undo/ })).toBeNull();
+    expect(findCoverOptions).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
+  });
+});

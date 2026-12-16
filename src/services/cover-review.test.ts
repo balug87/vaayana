@@ -62,7 +62,7 @@ describe('explicit cover option lookup through real saved-state guards', () => {
       const fresh = (await repository.getCoverReviewEntries())[0];
       expect(fresh.candidates.map(candidateKey)).toEqual(['ol:101']);
       expect(fresh.decision).toBe('pending'); expect(fresh.attemptId).not.toBe(first.attemptId);
-      expect(await repository.approveCoverCandidate(workId, { attemptId: fresh.attemptId, queryFingerprint: fresh.queryFingerprint, expectedCoverRevision: fresh.expectedCoverRevision, optionKey: 'ol:101' })).toEqual({ applied: true });
+      expect(await repository.approveCoverCandidate(workId, { attemptId: fresh.attemptId, queryFingerprint: fresh.queryFingerprint, expectedCoverRevision: fresh.expectedCoverRevision, optionKey: 'ol:101' })).toMatchObject({ applied: true });
       const after = (await repository.getSnapshot()).books[0];
       expect(after.cover).toMatchObject({ kind: 'provider', coverId: 101 });
       expect([after.title, after.authors, after.notes, after.personalRating]).toEqual([before.title, before.authors, before.notes, before.personalRating]);

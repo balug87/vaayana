@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { addManual, closeDetail } from './helpers';
+import { addManual, closeDetail, qaPath } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -62,7 +62,7 @@ test('small reduced-motion viewport keeps navigation and manual entry usable', a
   await addManual(page, 'Pocket Library', ['Physical']);
   await closeDetail(page);
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: 'docs/qa/mobile-library.png', fullPage: true });
+  await page.screenshot({ path: await qaPath('mobile-library.png'), fullPage: true });
 });
 
 test('the format filter separates audiobooks from physical and digital copies', async ({ page }) => {

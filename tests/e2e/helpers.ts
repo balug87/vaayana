@@ -94,3 +94,14 @@ export function expectPinnedModelRequests(paths: string[]) {
   expect(paths.length).toBeGreaterThan(0);
   expect(paths.filter(path => !path.includes(`/resolve/${MODEL_REVISION}/`))).toEqual([]);
 }
+
+/**
+ * Where a spec saves QA evidence (screenshots, observation JSON). The tracked copies in docs/qa are only
+ * rewritten when VAAYANA_UPDATE_QA=1, so a normal test run leaves the working tree clean.
+ */
+export async function qaPath(name: string): Promise<string> {
+  const path = process.env.VAAYANA_UPDATE_QA === '1' ? `docs/qa/${name}` : `test-results/qa/${name}`;
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(path.slice(0, path.lastIndexOf('/')), { recursive: true });
+  return path;
+}
