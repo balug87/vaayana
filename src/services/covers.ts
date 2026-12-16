@@ -316,7 +316,7 @@ async function lookupCover(input: CoverLookupInput, options: CoverRequestOptions
       if (pick.doc) return { status: 'found', coverId: pick.doc.cover!, sourceUrl: `https://openlibrary.org${pick.doc.key}`, fetchedAt: response.fetchedAt, matchedBy: 'title-author' };
       ambiguous ||= pick.ambiguous === true;
     }
-    // Google Books options come after Open Library ones. 12 options at most, with room for up to 4 from Google.
+    // Google Books options come after Open Library ones: 12 at most, up to 6 from Google, with at least 4 places kept for Google.
     const google = await googleCandidates(input, controller.signal, guard);
     const openLibraryRoom = 12 - Math.min(google.length, 4);
     const options_ = [...[...candidates.values()].slice(0, openLibraryRoom), ...google].slice(0, 12);
